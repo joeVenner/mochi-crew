@@ -14,6 +14,7 @@ import { ROLE_INFO, roleFor } from './roles'
 import { SCENE_ROWS } from './sprite'
 import type { SceneSize } from './sprite'
 import { formatDuration } from './turn'
+import { MIN_SCENE_WIDTH, sceneWidthFor } from './world'
 
 /** One HUD line. In a short pane the lowest `rank` goes first. `workerId` colors its label like the kitten's hat. */
 export type HudRow = { readonly key: string; readonly cells: readonly HudCell[]; readonly rank: number; readonly workerId?: string }
@@ -63,6 +64,31 @@ export const planPane = (paneRows: number, chromeRows: number, setting: SceneSet
   const sizes: readonly SceneSize[] = !canDrawScene || setting === 'off' ? [] : setting === 'small' ? ['mini'] : ['full', 'mini']
   const scene = sizes.find(size => left - SCENE_ROWS[size] >= (size === 'full' ? COMFORTABLE_ROWS : MIN_BODY_ROWS)) ?? null
   return { scene, bodyBudget: Math.max(1, left - (scene === null ? 0 : SCENE_ROWS[scene])) }
+}
+
+/** Cells between the scene and the figures beside it. */
+export const BESIDE_GAP = 2
+/** Narrower than this, the tabs and gauges no longer read well next to the scene. */
+export const MIN_BESIDE_HUD_COLUMNS = 46
+/** An inline pane pushes the conversation up, so it stops here however many rows it is offered. */
+const MAX_BESIDE_ROWS = 16
+
+export type BesidePlan = PanePlan & { readonly sceneColumns: number; readonly hudColumns: number }
+
+/**
+ * An inline pane, above the prompt, is wide and short: the small scene stands left of the figures
+ * instead of taking their rows. Null when it is too narrow or short for that, or no scene is drawn.
+ */
+export const planBeside = (columns: number, paneRows: number, chromeRows: number, setting: SceneSetting): BesidePlan | null => {
+  const room = columns - BESIDE_GAP - MIN_BESIDE_HUD_COLUMNS
+  if (setting === 'off' || room < MIN_SCENE_WIDTH || paneRows < SCENE_ROWS.mini) return null
+  const sceneColumns = sceneWidthFor(room)
+  return {
+    scene: 'mini',
+    bodyBudget: Math.max(1, Math.min(paneRows, MAX_BESIDE_ROWS) - chromeRows),
+    sceneColumns,
+    hudColumns: columns - BESIDE_GAP - sceneColumns,
+  }
 }
 
 /** A gauge's bar in a pane `columns` wide, leaving room for the longest note (`620k/1M`). */

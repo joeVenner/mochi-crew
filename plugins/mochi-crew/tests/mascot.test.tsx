@@ -823,6 +823,19 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
+  test('above the prompt, the small scene stands beside the figures instead of over them', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const props = { ...PANE_PROPS, placement: 'inline', bodyColumns: 208, scroll: { offset: 0, bodyRows: 19 } } as const
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props })
+    const scene = (await ui.find({ type: 'Raster' }))?.props
+    expect([scene?.columns, scene?.rows]).toEqual([64, 10])
+    await statusShows(ui, 'next')
+    await ui.press({ key: 'tab-mochi' })
+    for (const text of ['level', 'mood', 'energy', 'streak', 'badges', 'goals']) await statusShows(ui, text)
+    await ui.unmount()
+  })
+
   test('with the scene hidden, a finished edit still fades from the status line', async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)

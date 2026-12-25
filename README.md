@@ -153,7 +153,8 @@ results □■■□■×□■–□■  5 shipped
 
 In a short pane the scene shrinks, then steps aside, and each tab drops its least important rows
 first, so the controls never scroll away. Press `v` to choose: sized to the pane, always small, or
-hidden (`/mascot scene auto|small|off`).
+hidden (`/mascot scene auto|small|off`). When Claude Code seats the pane above the prompt (its
+`default` layout), a small scene stands on the left and the tabs sit beside it.
 
 ### Progress that means something
 

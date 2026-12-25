@@ -7,7 +7,7 @@ import { EMPTY_CACHE } from '../hooks/meter'
 import type { MeterView } from '../hooks/meterRows'
 import { MISSIONS } from '../hooks/missions'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, SCENE_SETTINGS, isHudTab, isSceneSetting, nextSceneSetting } from '../hooks/hudSettings'
-import { fitRows, mochiRows, nowRows, planPane, statsRows, wrappedRows } from '../hooks/hudTabs'
+import { BESIDE_GAP, fitRows, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from '../hooks/hudTabs'
 import type { HudRow, NowView, StatsView } from '../hooks/hudTabs'
 import { SCENE_ROWS } from '../hooks/sprite'
 
@@ -107,6 +107,24 @@ describe('planPane', () => {
     expect(planPane(80, 0, 'small', true).scene).toBe('mini')
     expect(planPane(80, 0, 'off', true).scene).toBeNull()
     expect(planPane(80, 0, 'auto', false).scene).toBeNull()
+  })
+})
+
+describe('planBeside', () => {
+  test('scene and figures share the width exactly, and the pane stays short', async () => {
+    for (let columns = 88; columns <= 260; columns += 1) {
+      const plan = planBeside(columns, 40, 4, 'auto')
+      expect((plan?.sceneColumns ?? 0) + BESIDE_GAP + (plan?.hudColumns ?? 0)).toBe(columns)
+      expect(plan?.scene).toBe('mini')
+      expect(plan?.bodyBudget).toBe(12)
+    }
+    expect(planBeside(208, 13, 4, 'small')?.bodyBudget).toBe(9)
+  })
+
+  test('steps back when the pane is narrow or short, or the scene is hidden', async () => {
+    expect(planBeside(87, 40, 4, 'auto')).toBeNull()
+    expect(planBeside(200, SCENE_ROWS.mini - 1, 4, 'auto')).toBeNull()
+    expect(planBeside(200, 40, 4, 'off')).toBeNull()
   })
 })
 

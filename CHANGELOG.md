@@ -21,6 +21,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - The pane is much shorter: status, turn and speech bubble share one line, the scene lost its empty
   rows, and it shrinks before the figures do. The pet, feed, dance, outfit, place and sound keys now
   work in the mochi tab, and `t` in the files tab; every command works as before.
+- Above the prompt (Claude Code's `default` layout), Mochi stands left of the tabs and figures instead
+  of on top of them, so they are no longer cut off.
 - Mochi does less work: git runs for the file tree only while its tab is open, and not after commands
   that only look; frames encode faster; and a napping Mochi is drawn five times less often.
 

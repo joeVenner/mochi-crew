@@ -19,7 +19,7 @@ import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
 import { gutter, ruleFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
-import { mochiRows, nowRows, planPane, statsRows, wrappedRows } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -2846,9 +2846,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const tab = await read($, hudTab)
     const now = await $.clock.now()
-    const columns = e.props.bodyColumns
-    const inner = columns - 2
-    // Only the terminal draws the scene above the HUD.
+    // Only the terminal draws the scene.
     const isTerminal = e.surface === 'terminal'
     const { Box, Text, Button } = $.ui.resolve(e)
 
@@ -2872,12 +2870,17 @@ export const register: Register = (on, options) => {
         { key: 'sound', hotkey: 's', label: soundOn ? 'mute' : 'sound', onPress: press(() => toggleSound($)) },
       ] : []),
     ]
-    const heightOf = (row: readonly PaneControl[]): number => wrappedRows(row.map(({ hotkey, label }) => `${hotkey}: ${label}`), inner, CONTROL_GAP)
+    const heightIn = (row: readonly PaneControl[], width: number): number =>
+      wrappedRows(row.map(({ hotkey, label }) => `${hotkey}: ${label}`), width - 2, CONTROL_GAP)
     // Status line, tabs, rule, controls. The Mochi tab's own extra controls come out of its rows,
     // so the scene is planned the same on every tab and never jumps.
-    const chromeRows = 2 + heightOf(tabs) + 1
-    const { scene, bodyBudget } = planPane(e.props.scroll.bodyRows, chromeRows, setting, isTerminal)
-    const budget = Math.max(1, bodyBudget - (heightOf(controls) - 1))
+    const paneRows = e.props.scroll.bodyRows
+    const chromeIn = (width: number): number => 2 + heightIn(tabs, width) + 1
+    const beside = isTerminal && e.props.placement === 'inline' ? planBeside(e.props.bodyColumns, paneRows, chromeIn(MIN_BESIDE_HUD_COLUMNS), setting) : null
+    const columns = beside?.hudColumns ?? e.props.bodyColumns
+    const inner = columns - 2
+    const { scene, bodyBudget } = beside ?? planPane(paneRows, chromeIn(columns), setting, isTerminal)
+    const budget = Math.max(1, bodyBudget - (heightIn(controls, columns) - 1))
 
     const activityNow = await read($, activity)
     const currentTurn = await read($, turn)
@@ -3047,15 +3050,24 @@ export const register: Register = (on, options) => {
 
     hudRefresh?.cancel()
     hudRefresh = undefined
-    sceneWidth = sceneWidthFor(columns)
+    sceneWidth = beside?.sceneColumns ?? sceneWidthFor(columns)
     ensureTicker($)
     const elements = $.ui.resolve(e)
     if (!('Raster' in elements)) return hud
     const sceneCells = cellsFor(await frameInput($, now, activityNow, crew), scene)
     paintedCells = sceneCells
+    const room = <elements.Raster key={SCENE_KEY} columns={sceneWidth} rows={SCENE_ROWS[scene]} cells={sceneCells} />
+    if (beside !== null) {
+      return (
+        <Box flexDirection="row" columnGap={BESIDE_GAP} alignItems="flex-start">
+          {room}
+          <Box flexDirection="column" width={columns}>{hud}</Box>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column" alignItems="center">
-        <elements.Raster key={SCENE_KEY} columns={sceneWidth} rows={SCENE_ROWS[scene]} cells={sceneCells} />
+        {room}
         {hud}
       </Box>
     )
