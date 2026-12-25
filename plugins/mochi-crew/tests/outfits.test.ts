@@ -32,6 +32,23 @@ describe('/mascot arguments', () => {
     expect(parseMascotCommand('files maybe').kind).toBe('error')
   })
 
+  test('tab picks a HUD tab, and needs a known one', async () => {
+    for (const tab of ['now', 'stats', 'files', 'mochi'] as const) expect(parseMascotCommand(`tab ${tab}`)).toEqual({ kind: 'tab', tab })
+    expect(parseMascotCommand('TAB Stats')).toEqual({ kind: 'tab', tab: 'stats' })
+    for (const args of ['tab', 'tab tutor', 'tab toString', 'tab now please']) {
+      expect(parseMascotCommand(args)).toEqual({ kind: 'error', message: MASCOT_USAGE })
+    }
+  })
+
+  test('scene steps on its own, or takes a known setting', async () => {
+    expect(parseMascotCommand('scene')).toEqual({ kind: 'scene' })
+    for (const setting of ['auto', 'small', 'off'] as const) expect(parseMascotCommand(`scene ${setting}`)).toEqual({ kind: 'scene', setting })
+    expect(parseMascotCommand('SCENE Off')).toEqual({ kind: 'scene', setting: 'off' })
+    for (const args of ['scene big', 'scene on', 'scene off now']) {
+      expect(parseMascotCommand(args)).toEqual({ kind: 'error', message: MASCOT_USAGE })
+    }
+  })
+
   test('unknown requests answer with help, never throw', async () => {
     expect(parseMascotCommand('outfit tuxedo')).toEqual({
       kind: 'error',

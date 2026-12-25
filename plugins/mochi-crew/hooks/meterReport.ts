@@ -12,6 +12,8 @@ export type ReportInput = {
   readonly isCold: boolean
   /** When the cache is certainly cold, in ms after the last response. */
   readonly coldAfterMs: number
+  /** Time until the cache expires, as the engine reports it; absent when it does not say. */
+  readonly cacheLeftMs?: number
 }
 
 const PROVIDER_NAMES: Readonly<Record<Provider, string>> = {
@@ -93,10 +95,11 @@ const cacheRows = (cache: CacheTotals): readonly string[] => {
 const FIVE_MINUTE_DEFAULT: ReadonlySet<Provider> = new Set(['api-key', 'bedrock', 'vertex', 'foundry', 'anthropic-aws'])
 const FIVE_MINUTES = 5 * 60_000
 
-const idleRow = ({ idleMs, isCold, coldAfterMs, provider }: ReportInput): string | null => {
+const idleRow = ({ idleMs, isCold, coldAfterMs, cacheLeftMs, provider }: ReportInput): string | null => {
   if (idleMs === null) return null
   const state = isCold
     ? 'cache cold: the next turn re-reads the whole context'
+    : cacheLeftMs !== undefined ? `cache warm for ${formatSpan(cacheLeftMs)} more`
     : FIVE_MINUTE_DEFAULT.has(provider) && idleMs >= FIVE_MINUTES
       ? `likely cold if the default 5m TTL applies; certainly after ${formatSpan(coldAfterMs)}`
       : `cache certainly cold after ${formatSpan(coldAfterMs)} idle`

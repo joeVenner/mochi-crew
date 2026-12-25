@@ -24,6 +24,8 @@ export type MeterView = {
   readonly idleMs: number | null
   /** Whether the prompt cache has certainly expired. */
   readonly isCold: boolean
+  /** Time until the cache expires, as the engine reports it; absent when it does not say. */
+  readonly cacheLeftMs?: number
 }
 
 /** Context fill that turns the row to the alert color: auto-compact is close. */
@@ -85,7 +87,11 @@ const cacheRow = (view: MeterView): MeterRow => {
   const label: Cell = { text: gutter('cache'), tone: 'label' }
   if (isCacheUnreported(view.cache)) return { key: 'meter-cache', cells: [label, { text: 'not reported', tone: 'alert' }] }
   const ratio = hitRatio(view.cache)
-  const idle: Cell[] = view.idleMs === null || view.idleMs < IDLE_SHOWN_FROM_MS
+  // The engine's own expiry beats guessing from idle time; it only matters between turns.
+  const isWarmKnown = view.idleMs !== null && !view.isCold && view.cacheLeftMs !== undefined
+  const idle: Cell[] = isWarmKnown
+    ? [{ text: `  warm ${formatSpan(view.cacheLeftMs ?? 0)} more`, tone: 'dim' }]
+    : view.idleMs === null || view.idleMs < IDLE_SHOWN_FROM_MS
     ? []
     : [
         { text: `  idle ${formatSpan(view.idleMs)}`, tone: 'dim' },
@@ -136,22 +142,4 @@ export const meterRows = (view: MeterView, barWidth: number): readonly MeterRow[
     ? { key: 'meter-cost', cells: [{ text: gutter('cost'), tone: 'label' }, { text: formatUsd(view.measure.costUsd ?? 0), tone: 'strong' }, { text: ' est', tone: 'dim' }] }
     : null
   return [modelRow(view), contextRow(view.measure, barWidth), cacheRow(view), ...(limits === null ? [] : [limits]), ...(cost === null ? [] : [cost])]
-}
-
-/** The meter in one line for a compact pane: `ctx 62% · cache 91% · 5h 34%`, null before a measurement. */
-export const meterSummary = (view: MeterView): string | null => {
-  const measure = view.measure
-  if (measure === null) return null
-  const parts: string[] = []
-  parts.push(`ctx ${measure.tokens === undefined || measure.percent === undefined ? '–' : `${Math.round(measure.percent)}%`}`)
-  const ratio = hitRatio(view.cache)
-  if (isCacheUnreported(view.cache)) parts.push('cache off')
-  else if (ratio !== null) parts.push(`cache ${Math.round(ratio * 100)}%`)
-  const fullest = [...measure.limits].sort((a, b) => b.percentUsed - a.percentUsed)[0]
-  if (fullest !== undefined) parts.push(`${windowLabel(fullest.kind)} ${Math.round(fullest.percentUsed)}%`)
-  else {
-    const costNote = costNoteFor(view)
-    if (costNote !== '') parts.push(costNote)
-  }
-  return parts.join(' · ')
 }

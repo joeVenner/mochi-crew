@@ -20,6 +20,7 @@ describe('progress', () => {
     expect(splitShellLine("grep 'x|y' f | wc -l")).toEqual({ parts: ["grep 'x|y' f ", ' wc -l'], separators: ['|'] })
     expect(splitShellLine('echo a\\;b; ls')).toEqual({ parts: ['echo a\\;b', ' ls'], separators: [';'] })
     expect(splitShellLine('echo "say \\"hi\\"; ok"')).toEqual({ parts: ['echo "say \\"hi\\"; ok"'], separators: [] })
+    expect(splitShellLine('a & b 2>&1 &> log |& c').separators).toEqual(['&', '|'])
     expect(splitShellLine('a || b\nc')).toEqual({ parts: ['a ', ' b', 'c'], separators: ['||', '\n'] })
     // An unclosed quote runs to the end, as the shell reads it.
     expect(splitShellLine('echo "a; npm test').parts).toHaveLength(1)

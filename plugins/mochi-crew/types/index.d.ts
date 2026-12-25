@@ -35,8 +35,11 @@ export type Care = { mood: number; energy: number; updatedAt: number }
 /** A short animation the person triggered from the pane. */
 export type Reaction = { kind: 'pet' | 'feed' | 'dance'; at: number }
 
-/** A bug monster born from a failed command; `squashedAt` is set once a later command succeeds. */
-export type Bug = { command: string; spawnedAt: number; squashedAt?: number }
+/**
+ * A bug monster born from a failed command. `checks` is what the command ran (`npm test`), and
+ * `squashedAt` is set once a later command runs all of it and passes.
+ */
+export type Bug = { command: string; checks: readonly string[]; spawnedAt: number; lastFailedAt?: number; squashedAt?: number }
 
 /** A line in Mochi's speech bubble, shown for a few seconds from `at`. */
 export type Quip = { text: string; at: number }
@@ -84,6 +87,15 @@ export type TurnLedger = {
   /** The last turn settled, so a late or replayed start or completion of it changes nothing. */
   settledTurnId?: string
 }
+
+/** The HUD's tabs: what is happening, charts, the file tree, and Mochi's own stats and care. */
+export type HudTab = 'now' | 'stats' | 'files' | 'mochi'
+
+/** How the pane shows the scene: sized to the pane, always small, or hidden. */
+export type SceneSetting = 'auto' | 'small' | 'off'
+
+/** One finished main-loop turn, as the Stats tab charts it. */
+export type TurnSample = { readonly outcome: TurnOutcome; readonly durationMs: number; readonly edits: number }
 
 /** Mochi's outfits; hooks/outfits.ts must define a pixel overlay for each. */
 export type OutfitName = 'classic' | 'wizard' | 'pirate' | 'party' | 'shades' | 'crown'
@@ -140,6 +152,8 @@ export type Measure = {
   readonly limits: readonly LimitWindow[]
   /** US dollars at list (or configured) price; absent where the host keeps no ledger. */
   readonly costUsd?: number
+  /** Clock ms when the prompt cache expires, as the engine reports it; absent when it does not say. */
+  readonly cacheExpiresAt?: number
 }
 
 /** A file's git state as the file tree badges it: modified, added, deleted, renamed, untracked. */
@@ -396,6 +410,14 @@ declare module 'claude-code' {
       journal: Journal
       ledger: TurnLedger
       missions: readonly string[]
+      /** HUD: the tab showing (saved across sessions). */
+      hudTab: HudTab
+      /** HUD: how the scene is shown (saved across sessions). */
+      sceneSetting: SceneSetting
+      /** Stats tab: this session's finished turns, oldest first. */
+      history: readonly TurnSample[]
+      /** Stats tab: the context fill (percent) at each change, oldest first. */
+      contextTrail: readonly number[]
       /** Session meter: the latest measurement, null before one. */
       meterMeasure: Measure | null
       /** Session meter: main-conversation prompt-cache totals. */

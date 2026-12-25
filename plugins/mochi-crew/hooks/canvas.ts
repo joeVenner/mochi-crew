@@ -75,21 +75,41 @@ export const toBase64 = (bytes: Uint8Array): string => {
   return out
 }
 
-/**
- * Packs a canvas as Raster `cells`: per cell the little-endian u32 triplet
- * [codePoint, foreground, background], row-major, base64-encoded.
- */
-export const encodeCanvas = (canvas: Canvas): string => {
-  const rows = Math.ceil(canvas.height / 2)
-  const bytes = new Uint8Array(canvas.width * rows * 12)
+// A cell is 12 bytes, which is exactly 16 base64 characters, so cells encode on their own and
+// join into the whole. A scene uses few color pairs, so nearly every cell is a cache hit.
+const encodedCells = new Map<number, string>()
+/** Far more pairs than the scenes use; past it the cache starts over rather than grow. */
+const MAX_ENCODED_CELLS = 4096
+
+const encodeCell = (top: number, bottom: number): string => {
+  // Colors are 24-bit, or -1 for transparent: both fit one exact integer key.
+  const key = (top + 1) * 0x2000000 + (bottom + 1)
+  const cached = encodedCells.get(key)
+  if (cached !== undefined) return cached
+  const bytes = new Uint8Array(12)
   const view = new DataView(bytes.buffer)
-  for (let row = 0; row < rows; row += 1) {
+  halfBlockCell(top, bottom).forEach((word, i) => view.setUint32(i * 4, word, true))
+  const encoded = toBase64(bytes)
+  if (encodedCells.size >= MAX_ENCODED_CELLS) encodedCells.clear()
+  encodedCells.set(key, encoded)
+  return encoded
+}
+
+/** Pixel rows of a canvas to encode: from `top` up to, not including, `bottom`. */
+export type PixelBand = { readonly top: number; readonly bottom: number }
+
+/**
+ * Packs a canvas, or the band of it asked for, as Raster `cells`: per cell the little-endian u32
+ * triplet [codePoint, foreground, background], row-major, base64-encoded.
+ */
+export const encodeCanvas = (canvas: Canvas, { top, bottom }: PixelBand = { top: 0, bottom: canvas.height }): string => {
+  let out = ''
+  for (let y = top; y < bottom; y += 2) {
     for (let x = 0; x < canvas.width; x += 1) {
-      const top = canvas.pixels[2 * row * canvas.width + x] ?? TRANSPARENT
-      const bottom = canvas.pixels[(2 * row + 1) * canvas.width + x] ?? TRANSPARENT
-      const offset = (row * canvas.width + x) * 12
-      halfBlockCell(top, bottom).forEach((word, i) => view.setUint32(offset + i * 4, word, true))
+      const upper = canvas.pixels[y * canvas.width + x] ?? TRANSPARENT
+      const lower = y + 1 < bottom ? canvas.pixels[(y + 1) * canvas.width + x] ?? TRANSPARENT : TRANSPARENT
+      out += encodeCell(upper, lower)
     }
   }
-  return toBase64(bytes)
+  return out
 }

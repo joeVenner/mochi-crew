@@ -10,7 +10,7 @@
 
 Mochi types when Claude edits, grabs a hammer when a command runs, thinks along while Claude works,
 and waves when it's your turn. Subagents join as a crew of kittens in role costumes. Fixed bugs,
-green tests and shipped turns earn XP, missions and badges. A session meter under the HUD shows
+green tests and shipped turns earn XP, missions and badges. A session meter in the HUD shows
 your model, context fill, prompt-cache hit rate, and plan limits or cost, and a file tree shows
 where in the project Claude is working. With many sessions open, the session badge gives each
 session its own place for Mochi's desk, color for its Terminal tab and emoji in its title. When
@@ -70,7 +70,7 @@ Everything Mochi does comes from a real event in your session. Nothing is random
 | A magnifier or an antenna | `Read`, or `WebSearch` / `WebFetch` and MCP tools (`calling Figma · get screenshot`) |
 | A thought cloud (Mochi never naps mid-turn) | Claude is working on your prompt |
 | A wave and a "!" bubble, and `Your turn · took 42s` | Claude hands the turn back |
-| A purple bug scuttles in; the next passing command squashes it | a `Bash` command fails |
+| A purple bug scuttles in; it is squashed once that command is run again and passes | a `Bash` command that does something fails (not a search or a listing) |
 | A kitten walks in wearing its role costume and shows what it is doing | Claude starts a subagent |
 | The real sky out the window: dawn, day, dusk, night | always, by your local time |
 
@@ -102,29 +102,59 @@ is running right now (`run npm test`, `look notes.md`, `edit app.ts`), or `think
 
 ## The HUD
 
-A quiet instrument panel under the room: dim labels, aligned numbers, thin bars in your theme's
-accent color, and red or green only when something needs you.
+A quiet instrument panel under the room, split into four tabs so it stays short. Press the number,
+or click the tab; Mochi remembers the last one. The top line always says what is happening, or
+whose turn it is.
 
 ```
-▍ idle · reading
-──────────────────────────────────────────
-level     6  ━━━━━━━━━━━━━━━━━━━━━━━━  47/100
-mood     90  ━━━━━━━━━━━━━━━━━━━━━━━━
-energy   68  ━━━━━━━━━━━━━━━━━━━━━━━━
-streak   x8  badges 4/6
-──────────────────────────────────────────
-next    Get the tests green  0/4
+▍ Your turn · took 42s  “Tests pass.”
+1: now  2: stats  3: files  4: mochi
+──────────────────────────────────────
+```
+
+**`1` now**: an open bug, the crew, the context gauge, the file in hand, the next mission and the
+session so far.
+
+```
+EXP     Explorer · look notes.md
+context  62  ━━━━━━━━━━━━━━━━  620k/1M
+files   editing hooks/register.tsx
+next    Ship 3 turns (1/3)  1/4
 log     3 files · 5 turns · 4m 12s working
-──────────────────────────────────────────
-model   opus 5.5  plan
-context  62  ━━━━━━━━━━━━━━━━━━━━━━━━  620k/1M
-cache   91%  idle 2m
-5h       34  ━━━━━━━━━━━━━━━━━━━━━━━━  7d 12%
-p: pet  f: feed  d: dance  o: outfit  s: sound
 ```
 
-In a short pane it folds into a compact layout, so the controls never scroll away. The meter
-becomes one line there: `meter   ctx 62% · cache 91% · 5h 34%`.
+**`2` stats**: the [session meter](#session-meter) with charts over this session's turns.
+
+```
+model   opus 5.5  plan
+context  62  ━━━━━━━━━━━━━━━━  620k/1M
+trend          ▁▅      of 100%
+             ▂▅██  ▃▇
+        ▁▂▃▅▇████▅▇██
+cache   91%  warm 4m more
+input   ████████████████▒░
+        █ cached ▒ stored ░ new
+5h       34  ━━━━━━━━━━━━━━━━  7d 12%
+turns   ▁▂▁▄▇▁▃▂▁▅▃  avg 59s
+edits   ▁▁▂▁▃▄▁▅▆▁▇  37 total
+results □■■□■×□■–□■  5 shipped
+```
+
+| Chart | Reads |
+|---|---|
+| `trend` | context fill at each change, on a fixed 0 to 100% scale; columns from 85% are red |
+| `input` | where the conversation's input tokens came from: the cache, newly stored in it, or neither |
+| `turns` · `edits` | how long each turn took and its clean edits, newest on the right |
+| `results` | `■` shipped a change, `□` answered, `–` interrupted, `×` failed or declined |
+
+**`3` files**: the [file tree](#file-tree), with the whole tab to itself.
+
+**`4` mochi**: level, mood, energy, streak, badges and goals, and the buttons to look after Mochi.
+
+In a short pane the scene shrinks, then steps aside, and each tab drops its least important rows
+first, so the controls never scroll away. Press `v` to choose: sized to the pane, always small, or
+hidden (`/mascot scene auto|small|off`). When Claude Code seats the pane above the prompt (its
+`default` layout), a small scene stands on the left and the tabs sit beside it.
 
 ### Progress that means something
 
@@ -136,7 +166,7 @@ XP rewards progress, not keystrokes:
 | Editing a file already edited this turn | 3, and the streak holds |
 | The turn's first passing test run (also a subagent's) | 10, once per turn |
 | A turn that changed something and ended in an answer | 10 |
-| Squashing a bug (a failed command that later passes) | 15 |
+| Squashing a bug (the failed command run again, and passing) | 15 |
 | Hiring a subagent | 5 |
 | Each session mission | 20 |
 | A Mochi Tutor answer | 5 right, 2 right with a hint, 3 partly right; a round earns at most 35 ([details](#mochi-tutor)) |
@@ -151,14 +181,14 @@ Bug Squasher, Veteran.
 
 ## Session meter
 
-The last group of the HUD reads your session the way your provider means it. It appears after
+The stats tab reads your session the way your provider means it. It appears after
 Claude's first reply.
 
 | Row | Meaning |
 |---|---|
 | `model   opus 5.5  plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
 | `context  62  ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
-| `cache   91%  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `cold` shows only once the cache has certainly expired |
+| `cache   91%  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
 | `5h  34  ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
 | `cost    $4.12 est` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate |
 
@@ -193,13 +223,12 @@ AWS on [Bedrock prompt caching](https://docs.aws.amazon.com/bedrock/latest/userg
 
 ## File tree
 
-The bottom of the HUD shows the project as a tree, focused on this session's work: only the
+The files tab shows the project as a tree, focused on this session's work: only the
 folders that lead to files Claude edited are open, and the rest stay closed. Each folder lists the
 edited files, and the folders holding them, first, so the session's work stays in view even in a
 short pane.
 
 ```
-──────────────────────────────────────────
 files   mochi-crew  feat/file-tree
 ▸ docs
 ▾ plugins
@@ -208,7 +237,7 @@ files   mochi-crew  feat/file-tree
         editor.ts                 ?
       ● fileTree.ts          +12 M
       · register.tsx         +40 M
-p: pet  f: feed  d: dance  o: outfit  s: sound  t: files
+q: tutor  v: scene  t: tree off
 ```
 
 - `●` in the accent color is the file Claude is editing or reading now. It pulses while the turn
@@ -245,9 +274,9 @@ with a click. Its files appear there, not deep under `.claude/worktrees/` in the
 worktrees are shown. A closed section costs one `git status`, while an open one is read like the
 project itself.
 
-The tree takes only the rows the rest of the HUD leaves. In a short pane it folds into one line,
-such as `files   editing hooks/fileTree.ts`. Turn it off with `t`, the `files` button, or
-`/mascot files off`.
+Git runs only while the files tab is open, and not after a command that only looks (`ls`, `rg`,
+`git status`). In a short pane the tree folds into one line, such as
+`files   editing hooks/fileTree.ts`. Turn it off with `t` in its tab, or `/mascot files off`.
 
 ## Session badge
 
@@ -431,16 +460,18 @@ says to press `ctrl+x tab` or click it. Esc hands the keys back to the prompt, a
 
 Focus the pane (`ctrl+x tab`, or click it) and press:
 
-| Key | Action |
-|---|---|
-| `p` | pet (hearts float up) |
-| `f` | feed (a fish, caught mid-air) |
-| `d` | dance |
-| `o` | next outfit |
-| `s` | sound on or off |
-| `t` | file tree on or off |
-| `b` | next place for Mochi's desk (the session's color comes with it) |
-| `q` | open the Mochi Tutor tab (it never starts a round by itself) |
+| Key | Where | Action |
+|---|---|---|
+| `1` `2` `3` `4` | everywhere | the now, stats, files and mochi tabs |
+| `q` | everywhere | open the Mochi Tutor tab (it never starts a round by itself) |
+| `v` | everywhere (terminal) | scene sized to the pane, always small, or hidden |
+| `t` | files | file tree on or off |
+| `p` | mochi | pet (hearts float up) |
+| `f` | mochi | feed (a fish, caught mid-air) |
+| `d` | mochi | dance |
+| `o` | mochi | next outfit |
+| `b` | mochi | next place for Mochi's desk (the session's color comes with it) |
+| `s` | mochi | sound on or off |
 
 In the tutor tab:
 
@@ -477,6 +508,8 @@ Commands:
 /mascot missions               this session's goals and progress
 /mascot achievements           badges earned and how to earn the rest
 /mascot meter                  the session meter in full, with notes for your provider
+/mascot tab <name>             open a tab: now, stats, files or mochi
+/mascot scene [auto|small|off] size the scene to the pane, keep it small, or hide it
 /mascot files [on|off]         show or hide the file tree (on by default)
 /mascot tutor                  open the Mochi Tutor tab
 /mascot tutor start | digest   start a round as the `ctx` line says, or always from the digest
@@ -626,8 +659,9 @@ state and the pane.
 | `crew.ts` · `roles.ts` | subagent workers and their costumes |
 | `turn.ts` · `progress.ts` · `game.ts` | turns, fair per-turn XP, levels |
 | `journal.ts` · `missions.ts` · `achievements.ts` | session journal, missions, badges |
-| `care.ts` · `events.ts` | mood and reactions, bugs and quips |
-| `hud.ts` · `mascot.ts` · `redact.ts` | HUD layout, labels, secret masking |
+| `care.ts` · `events.ts` · `checks.ts` | mood and reactions, bugs and quips, what a shell command checks and whether it only looks |
+| `hudTabs.ts` · `hudSettings.ts` · `hud.ts` · `charts.ts` · `history.ts` | the HUD's tabs and how the pane is split, saved choices, layout helpers, charts and the turns they draw |
+| `mascot.ts` · `redact.ts` | labels, secret masking |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |
 | `badge.ts` · `badgePalette.ts` · `badgeTitle.ts` · `badgeTty.ts` · `badgeTerminal.ts` · `badgeRecords.ts` · `badgeCommand.ts` | session badge: lifecycle, colors, titles, finding the tab, Terminal.app, saved records, `/mascot badge` |

@@ -1,4 +1,5 @@
-import type { OutfitName } from '../types'
+import type { HudTab, OutfitName, SceneSetting } from '../types'
+import { isHudTab, isSceneSetting } from './hudSettings'
 
 /**
  * Mochi's outfits: pixel overlays drawn over the cat. Each row is a pixel
@@ -77,11 +78,14 @@ export type MascotCommand =
   | { kind: 'meter' }
   /** Shows or hides the file tree; no `isOn` flips it. */
   | { kind: 'files'; isOn?: boolean }
+  | { kind: 'tab'; tab: HudTab }
+  /** How the scene is shown; no `setting` steps to the next. */
+  | { kind: 'scene'; setting?: SceneSetting }
   /** The tutor tab; a bare `tutor` only opens it and never starts a round. */
   | { kind: 'tutor'; action: TutorVerb }
   | { kind: 'error'; message: string }
 
-export const MASCOT_USAGE = 'usage: /mascot [pet | feed | dance | journal | missions | achievements | meter | files [on|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]'
+export const MASCOT_USAGE = 'usage: /mascot [pet | feed | dance | journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]'
 
 /** Parses `/mascot` arguments; never throws, an unknown request is an `error` with usage. */
 export const parseMascotCommand = (args: string): MascotCommand => {
@@ -95,6 +99,9 @@ export const parseMascotCommand = (args: string): MascotCommand => {
   if (verb === 'meter' && value === undefined) return { kind: 'meter' }
   if (verb === 'files' && value === undefined) return { kind: 'files' }
   if (verb === 'files' && (value === 'on' || value === 'off')) return { kind: 'files', isOn: value === 'on' }
+  if (verb === 'tab' && isHudTab(value)) return { kind: 'tab', tab: value }
+  if (verb === 'scene' && value === undefined) return { kind: 'scene' }
+  if (verb === 'scene' && isSceneSetting(value)) return { kind: 'scene', setting: value }
   if (verb === 'tutor') {
     // D.2 accepts any of the seven actions; `open` is also what the bare verb means, so both open the tab.
     if (value === undefined || value === 'open') return { kind: 'tutor', action: 'open' }

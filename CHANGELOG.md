@@ -7,6 +7,33 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-26
+
+### Added
+
+- Tabs in the pane: `1` now, `2` stats, `3` files and `4` mochi, by key or click, or
+  `/mochi tab <name>`. The last tab is remembered.
+- Charts in the stats tab: the context fill over time, where input tokens came from (cached, newly
+  stored, new), each turn's length and edits, and a strip of how turns ended.
+- `v` or `/mochi scene [auto|small|off]` sizes the scene to the pane, keeps it small, or hides it.
+- The meter counts down to the prompt cache's real expiry when Claude Code reports one.
+
+### Changed
+
+- The pane is much shorter: status, turn and speech bubble share one line, the scene lost its empty
+  rows, and it shrinks before the figures do. The pet, feed, dance, outfit, place and sound keys now
+  work in the mochi tab, and `t` in the files tab; every command works as before.
+- Above the prompt (Claude Code's `default` layout), Mochi stands left of the tabs and figures instead
+  of on top of them, so they are no longer cut off.
+- Mochi does less work: git runs for the file tree only while its tab is open, and not after commands
+  that only look; frames encode faster; and a napping Mochi is drawn five times less often.
+
+### Fixed
+
+- Any passing command squashed a bug, so `ls` after a failed `npm test` counted as a fix, with XP. A
+  bug now goes only when the command that failed runs again and passes. Failed searches and listings
+  no longer spawn one, and one whose command nobody runs again for 10 minutes leaves unpaid.
+
 ## [1.9.0] - 2026-10-27
 
 ### Added

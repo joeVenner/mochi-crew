@@ -68,6 +68,42 @@ describe('canvas', () => {
     expect(encodeCanvas(canvas).length).toBe(Math.ceil((3 * 2 * 12) / 3) * 4)
   })
 
+  /** The same Raster built the plain way: every cell's words first, then one base64 pass. */
+  const independent = (canvas: ReturnType<typeof createCanvas>, top: number, bottom: number): string => {
+    const words: number[] = []
+    const at = (x: number, y: number) => (y < bottom ? canvas.pixels[y * canvas.width + x] ?? TRANSPARENT : TRANSPARENT)
+    for (let y = top; y < bottom; y += 2) for (let x = 0; x < canvas.width; x += 1) words.push(...halfBlockCell(at(x, y), at(x, y + 1)))
+    const bytes = new Uint8Array(words.length * 4)
+    const view = new DataView(bytes.buffer)
+    words.forEach((word, i) => view.setUint32(i * 4, word, true))
+    return toBase64(bytes)
+  }
+  const patterned = (width: number, height: number) => {
+    const canvas = createCanvas(width, height)
+    const colors = [TRANSPARENT, 0x000000, FUR, GREEN, 0xffffff]
+    canvas.pixels.forEach((_, i) => { canvas.pixels[i] = colors[(i * 7 + (i >> 2)) % colors.length] ?? TRANSPARENT })
+    return canvas
+  }
+
+  test('encodeCanvas matches an independent encoding, cached or not', async () => {
+    const canvas = patterned(7, 8)
+    expect(encodeCanvas(canvas)).toBe(independent(canvas, 0, 8))
+    expect(encodeCanvas(canvas)).toBe(independent(canvas, 0, 8))
+  })
+
+  test('encodeCanvas packs only the band asked for', async () => {
+    const canvas = patterned(5, 10)
+    expect(encodeCanvas(canvas, { top: 2, bottom: 8 })).toBe(independent(canvas, 2, 8))
+    expect(encodeCanvas(canvas, { top: 3, bottom: 6 })).toBe(independent(canvas, 3, 6))
+    expect(encodeCanvas(canvas, { top: 4, bottom: 4 })).toBe('')
+  })
+
+  test('encodeCanvas leaves the missing half of an odd last row transparent', async () => {
+    const canvas = patterned(4, 5)
+    expect(encodeCanvas(canvas)).toBe(independent(canvas, 0, 5))
+    expect(encodeCanvas(canvas).length).toBe(4 * 3 * 16)
+  })
+
   test('mix blends channels', async () => {
     expect(mix(0x000000, 0xffffff, 0)).toBe(0x000000)
     expect(mix(0x000000, 0xffffff, 1)).toBe(0xffffff)

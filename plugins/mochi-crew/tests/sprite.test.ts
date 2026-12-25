@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Bug, MascotActivity, OutfitName, Reaction, Turn, Worker } from '../types'
 import type { Feeling } from '../hooks/care'
 import { OUTFIT_NAMES } from '../hooks/outfits'
-import { DONE_MS, SCENE_ROWS, cellsFor, sceneFor } from '../hooks/sprite'
+import { DONE_MS, SCENE_ROWS, cellsFor, isNapping, sceneFor } from '../hooks/sprite'
 import { HOME_X, ROUTINE_MS, SLEEP_MS, idleMoment, settle } from '../hooks/behavior'
 import { MAX_SCENE_WIDTH, MIN_SCENE_WIDTH } from '../hooks/world'
 
@@ -32,7 +32,7 @@ const count = (pixels: Int32Array, color: number) => pixels.filter(p => p === co
 describe('scene', () => {
   test('every pose at every width encodes to a full Raster', async () => {
     for (const width of [MIN_SCENE_WIDTH, 52, MAX_SCENE_WIDTH]) {
-      const expectedLength = Math.ceil((width * SCENE_ROWS * 12) / 3) * 4
+      const expectedLength = Math.ceil((width * SCENE_ROWS.full * 12) / 3) * 4
       for (const activity of ACTIVITIES) {
         for (let tick = 0; tick < 24; tick += 1) {
           const input = { activity, tick, workers: [], now: 0, outfit: 'classic', width, hour: tick, feeling: 'okay', reaction: null, bug: null, turn: null } as const
@@ -124,14 +124,14 @@ describe('bug fights', () => {
   const PURPLE = 0x8e24aa
 
   test('a live bug scuttles next to Mochi, who squares up to it', async () => {
-    const bug: Bug = { command: 'npm test', spawnedAt: 0 }
+    const bug: Bug = { command: 'npm test', checks: ['npm test'], spawnedAt: 0 }
     const withBug = scene(IDLE, 1, { bug })
     expect(count(withBug, PURPLE)).toBeGreaterThanOrEqual(10)
     expect(withBug).not.toEqual(scene(IDLE, 2, { bug }))
   })
 
   test('a squashed bug bursts and then vanishes', async () => {
-    const squashed: Bug = { command: 'npm test', spawnedAt: 0, squashedAt: 1000 }
+    const squashed: Bug = { command: 'npm test', checks: ['npm test'], spawnedAt: 0, squashedAt: 1000 }
     const burst = scene(IDLE, 1, { bug: squashed, now: 1300 })
     expect(count(burst, PURPLE)).toBe(0)
     expect(burst).not.toEqual(scene(IDLE, 1, { now: 1300 }))
@@ -233,7 +233,28 @@ describe('clear floor scene', () => {
     for (let t = 0; t < SLEEP_MS; t += 700) {
       const pixels = scene({ kind: 'idle', since: 0 }, 1, { now: t, width: 64 })
       // The plant's leaves stay up on the shelf, far above the floor band Mochi walks in.
-      for (let y = 14; y < 32; y += 1) for (let x = 0; x < 64; x += 1) expect(pixels[y * 64 + x] === LEAF).toBe(false)
+      // One check per frame over the whole band: one per pixel took longer than the test may run.
+      expect(pixels.subarray(14 * 64, 32 * 64).includes(LEAF)).toBe(false)
     }
+  })
+})
+
+describe('napping', () => {
+  const LATE = 10 * 60_000
+  const asleep = { activity: IDLE, tick: 0, workers: [], now: LATE, outfit: 'classic', width: MIN_SCENE_WIDTH, hour: 12, feeling: 'okay', reaction: null, bug: null, turn: null } as const
+
+  test('only a long-idle Mochi alone on stage naps', async () => {
+    expect(isNapping(asleep)).toBe(true)
+    expect(isNapping({ ...asleep, now: 0 })).toBe(false)
+    expect(isNapping({ ...asleep, activity: EDITING })).toBe(false)
+    expect(isNapping({ ...asleep, activity: SUCCESS })).toBe(false)
+  })
+
+  test('company, a reaction, a bug or a turn keeps frames coming', async () => {
+    expect(isNapping({ ...asleep, workers: [{ id: 'a', type: 'Explore', description: 'x', joinedAt: 0 }] })).toBe(false)
+    expect(isNapping({ ...asleep, reaction: { kind: 'pet', at: LATE } })).toBe(false)
+    expect(isNapping({ ...asleep, bug: { command: 'npm test', checks: ['npm test'], spawnedAt: 0 } })).toBe(false)
+    expect(isNapping({ ...asleep, turn: { phase: 'working', turnId: 't', since: 0 } })).toBe(false)
+    expect(isNapping({ ...asleep, turn: { phase: 'waiting', turnId: 't', since: LATE, outcome: 'answer', durationMs: 1 } })).toBe(false)
   })
 })

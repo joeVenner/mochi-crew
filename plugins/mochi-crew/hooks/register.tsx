@@ -1,19 +1,25 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookFailure, ModelCompleteRequest, ModelCompleteResult, ModelForkResult, ModelUsage, Register, RenderSurface, SessionMeasureInput, Timer, ToolCallResult, TurnCompleteInput, UiPane } from 'claude-code'
 
-import type { Bug, CacheTotals, Care, CrewStats, FlashRating, FolderToggles, Gadget, Journal, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
+import type { Bug, CacheTotals, Care, CrewStats, FlashRating, FolderToggles, Gadget, HudTab, Journal, SceneSetting, TurnSample, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
 import type { Achievement, Facts } from './achievements'
 import { ACHIEVEMENTS, achievementList, newlyUnlocked, parseUnlocked } from './achievements'
 import { placeFor } from './badgePalette'
 import { badgeTitleFor, endBadge, runBadgeCommand, startBadge } from './badge'
 import { mascotXAt, settle } from './behavior'
 import type { QuipEvent } from './events'
-import { activeQuip, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from './events'
+import { activeQuip, dropStaleBug, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from './events'
+import { checksOf, isLookOnly } from './checks'
 import type { CareEvent } from './care'
 import { FRESH_CARE, activeReaction, applyCare, careAt, feelingOf, parseCare } from './care'
-import { MAX_VISIBLE_WORKERS, XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinished, pruneWorkers, rejoinWorker, workerCallEnded, workerCallStarted, workerEdited, workerFinished } from './crew'
+import { XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinished, pruneWorkers, rejoinWorker, workerCallEnded, workerCallStarted, workerEdited, workerFinished } from './crew'
 import { EMPTY_STATS, applyEdit, levelOf, parseStats } from './game'
-import { BAR_GLYPH, barCells, barWidthFor, column, comboBadge, crewSummary, gutter, hudPlan, ruleFor, treeBudget, vitalNote } from './hud'
+import type { HudTone } from './charts'
+import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
+import { gutter, ruleFor } from './hud'
+import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
+import type { HudRow } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -27,8 +33,8 @@ import { activityLabel, fileName, gadgetForCommand, mcpToolLabel, workerDoing, w
 import type { TutorVerb } from './outfits'
 import { DEFAULT_OUTFIT, OUTFIT_NAMES, isOutfitName, parseMascotCommand } from './outfits'
 import { ROLE_INFO, roleFor } from './roles'
-import type { SceneInput } from './sprite'
-import { DONE_MS, SCENE_ROWS, cellsFor } from './sprite'
+import type { SceneInput, SceneSize } from './sprite'
+import { DONE_MS, NAP_FRAME_TICKS, SCENE_ROWS, cellsFor, isNapping } from './sprite'
 import { FRESH_LEDGER, XP_PER_GREEN_TESTS, beginLedger, isTestCommand, noteEdit, noteGreenTests, settleTurn } from './progress'
 import { completeTurn, isThinking, isTurnTrouble, keepTurnAlive, startTurn, touchTurn, turnLabel } from './turn'
 import { MIN_SCENE_WIDTH, sceneWidthFor } from './world'
@@ -53,8 +59,6 @@ import type { Alert } from './meterAlerts'
 import { checkAlerts } from './meterAlerts'
 import { meterReport } from './meterReport'
 import type { MeterView } from './meterRows'
-import type { Tone as MeterTone } from './meterRows'
-import { meterRows, meterSummary } from './meterRows'
 
 const PANE = 'mochi-crew'
 /** The slash commands that open and drive the pane; `/mochi` is an alias of `/mascot`. */
@@ -67,8 +71,8 @@ const ACCENT = 'claude'
 const TRACK = '#454a55'
 /** Theme colors kept for meaning only: something needs you, or it is your turn. */
 const THEME = { alert: 'error', good: 'success' } as const
-/** Text props for each meter tone, in the HUD's own palette. */
-const METER_TONES: Readonly<Record<MeterTone, { color?: string; dimColor?: boolean; bold?: boolean }>> = {
+/** Text props for each row tone, in the HUD's own palette. */
+const HUD_TONES: Readonly<Record<HudTone, { color?: string; dimColor?: boolean; bold?: boolean }>> = {
   label: { dimColor: true },
   dim: { dimColor: true },
   value: {},
@@ -76,6 +80,7 @@ const METER_TONES: Readonly<Record<MeterTone, { color?: string; dimColor?: boole
   accent: { color: ACCENT },
   track: { color: TRACK },
   alert: { color: THEME.alert },
+  good: { color: THEME.good },
 }
 const TICK_MS = 180
 // Ask the engine which agents ended every this many ticks (~1 s), only while workers are on stage.
@@ -86,6 +91,7 @@ const MAX_STEP_FAILURES = 20
 /** Keys in $.store, which outlives the session. */
 const STORE = {
   stats: 'stats', outfit: 'outfit', isSoundOn: 'isSoundOn', care: 'care', achievements: 'achievements', isTreeOn: 'treeOn',
+  hudTab: 'hudTab', sceneSetting: 'scene',
   // A number: the tutor notice's version the person accepted.
   tutorConsent: 'tutorConsent',
   // A TutorProgressStore, keyed by project root and capped well under the store's budget.
@@ -123,6 +129,12 @@ const journal = atom({ plugin: 'mochi-crew', key: 'journal' } as const, EMPTY_JO
 const ledger = atom({ plugin: 'mochi-crew', key: 'ledger' } as const, FRESH_LEDGER)
 const NO_MISSIONS: readonly string[] = []
 const missions = atom({ plugin: 'mochi-crew', key: 'missions' } as const, NO_MISSIONS)
+const hudTab = atom({ plugin: 'mochi-crew', key: 'hudTab' } as const, DEFAULT_TAB)
+const sceneSetting = atom({ plugin: 'mochi-crew', key: 'sceneSetting' } as const, DEFAULT_SCENE)
+const NO_HISTORY: readonly TurnSample[] = []
+const history = atom({ plugin: 'mochi-crew', key: 'history' } as const, NO_HISTORY)
+const NO_TRAIL: readonly number[] = []
+const contextTrail = atom({ plugin: 'mochi-crew', key: 'contextTrail' } as const, NO_TRAIL)
 const NO_FOCUS: TreeFocus | null = null
 const treeFocus = atom({ plugin: 'mochi-crew', key: 'treeFocus' } as const, NO_FOCUS)
 const NOTHING_TOUCHED: readonly TouchedFile[] = []
@@ -153,6 +165,8 @@ let isStepping = false
 let stepFailures = 0
 // The width the pane last drew the scene at; a blit must match the mounted Raster.
 let sceneWidth = MIN_SCENE_WIDTH
+// The scene size the pane last drew, null while it draws none (hidden, no room, not a terminal).
+let sceneSize: SceneSize | null = null
 // The cells last sent to the terminal, so an unchanged frame is not sent again. A render
 // that re-mounts the Raster resets it to what that render drew.
 let paintedCells = ''
@@ -251,6 +265,8 @@ const loadSaved = async ($: EngineInterface): Promise<void> => {
   const savedCare = await readSaved($, STORE.care)
   const savedAchievements = await readSaved($, STORE.achievements)
   const savedTreeOn = await readSaved($, STORE.isTreeOn)
+  const savedTab = await readSaved($, STORE.hudTab)
+  const savedScene = await readSaved($, STORE.sceneSetting)
   await update($, stats, (): CrewStats => savedStats)
   // Start the idle clock now, so Mochi does not wake up already asleep.
   const now = await $.clock.now()
@@ -261,10 +277,14 @@ const loadSaved = async ($: EngineInterface): Promise<void> => {
   await update($, isSoundOn, () => savedSound === true)
   // The file tree is on unless it was switched off.
   await update($, isTreeOn, () => savedTreeOn !== false)
+  await update($, hudTab, (): HudTab => (isHudTab(savedTab) ? savedTab : DEFAULT_TAB))
+  await update($, sceneSetting, (): SceneSetting => (isSceneSetting(savedScene) ? savedScene : DEFAULT_SCENE))
   // Session-only state starts empty, also when a session restarts in the same process.
+  await update($, bug, (): Bug | null => NO_BUG)
   await update($, turn, (): Turn | null => NO_TURN)
   await update($, journal, (): Journal => EMPTY_JOURNAL)
   await update($, ledger, (): TurnLedger => FRESH_LEDGER)
+  await update($, history, (): readonly TurnSample[] => NO_HISTORY)
   await update($, missions, (): readonly string[] => NO_MISSIONS)
   await update($, treeFocus, (): TreeFocus | null => NO_FOCUS)
   await update($, treeTouched, (): readonly TouchedFile[] => NOTHING_TOUCHED)
@@ -374,24 +394,48 @@ const expireTransients = async ($: EngineInterface, now: number): Promise<void> 
   if (playing !== null && activeReaction(playing, now) === null) await update($, reaction, current => activeReaction(current, now))
 }
 
+/** Settles a finished or abandoned pose; reads first, and writes only when that changes it. */
+const settleActivity = async ($: EngineInterface, now: number): Promise<MascotActivity> => {
+  const shown = await read($, activity)
+  // The write settles the latest value, so an edit that just started is never overwritten.
+  return settle(shown, now, DONE_MS, sceneWidth) === shown
+    ? shown
+    : update($, activity, current => settle(current, now, DONE_MS, sceneWidth))
+}
+
+/** A call still running keeps the turn alive even after its pose has settled (a 40-minute build). */
+const checkTurnWith = ($: EngineInterface, now: number, crew: readonly Worker[]): Promise<void> =>
+  checkTurnAlive($, now, mainCallsRunning > 0 || crew.some(worker => worker.leftAt === undefined))
+
+/** The slow beat of a pane with no scene, where the ticker rests: lost calls and turns still end, and times stay fresh. */
+const beat = async ($: EngineInterface): Promise<void> => {
+  const now = await $.clock.now()
+  await settleActivity($, now)
+  await checkTurnWith($, now, await refreshCrew($, now))
+  $.ui.invalidate('ui.render')
+}
+
 /** One animation step: settle a stale "done", move the crew, then repaint the scene in place. */
 const step = async ($: EngineInterface): Promise<void> => {
   tick += 1
   const now = await $.clock.now()
-  // Settling rarely changes anything: read first and write only when it does. The write
-  // settles the latest value, so an edit that just started is never overwritten.
-  const shown = await read($, activity)
-  const settled = settle(shown, now, DONE_MS, sceneWidth) === shown
-    ? shown
-    : await update($, activity, current => settle(current, now, DONE_MS, sceneWidth))
+  const settled = await settleActivity($, now)
   const crew = await refreshCrew($, now)
   await expireTransients($, now)
-  // A call still running keeps the turn alive even after its pose has settled (a 40-minute build).
-  await checkTurnAlive($, now, mainCallsRunning > 0 || crew.some(worker => worker.leftAt === undefined))
+  await checkTurnWith($, now, crew)
   if (tick % HUD_REFRESH_TICKS === 0 || (isTreePulsing && tick % TREE_PULSE_TICKS === 0)) $.ui.invalidate('ui.render')
-  const cells = cellsFor(await frameInput($, now, settled, crew))
+  const size = sceneSize
+  // With no scene to paint, the ticker only lets the last result and quip fade and workers leave.
+  if (size === null) {
+    if (settled.kind !== 'done' && crew.length === 0 && (await read($, quip)) === null) stopTicker()
+    return
+  }
+  const input = await frameInput($, now, settled, crew)
+  // Alone and asleep, Mochi only breathes: most frames are not worth drawing.
+  if (isNapping(input) && tick % NAP_FRAME_TICKS !== 0) return
+  const cells = cellsFor(input, size)
   if (cells === paintedCells) return
-  const painted = await $.ui.blit({ requestId: PANE, key: SCENE_KEY, cells, columns: sceneWidth, rows: SCENE_ROWS })
+  const painted = await $.ui.blit({ requestId: PANE, key: SCENE_KEY, cells, columns: sceneWidth, rows: SCENE_ROWS[size] })
   if (painted.deny === undefined) {
     paintedCells = cells
     blitRefusals = 0
@@ -455,6 +499,18 @@ const cyclePlace = ($: EngineInterface): Promise<string> => runBadgeCommand($, '
 
 const toggleSound = async ($: EngineInterface): Promise<string> =>
   runMascotCommand($, (await read($, isSoundOn)) ? 'sound off' : 'sound on')
+
+const SCENE_REPLIES: Readonly<Record<SceneSetting, string>> = {
+  auto: 'Scene: sized to the pane.', small: 'Scene: small.', off: 'Scene: hidden. Press v or run /mochi scene to bring it back.',
+}
+
+/** Shows a tab and remembers it. The file tree is read from git only while its tab shows, so it catches up here. */
+const selectTab = async ($: EngineInterface, tab: HudTab): Promise<void> => {
+  await update($, hudTab, (): HudTab => tab)
+  if (tab === 'files') queueTreeRefresh($)
+  $.ui.invalidate('ui.render')
+  await persist($, STORE.hudTab, tab)
+}
 
 /** Runs a pane button's action; its answer shows as a toast, and null shows none. */
 const pressButton = async ($: EngineInterface, action: () => Promise<string | null>): Promise<void> => {
@@ -602,7 +658,7 @@ const trackGadget = async (
     } finally {
       endWorkerCall($, agentId)
       if (command !== undefined) {
-        queueTreeRefresh($)
+        if (!isLookOnly(command)) queueTreeRefresh($)
         void scoreCommand($, command, workerOutcome).catch((error: unknown) =>
           $.ui.log(`mochi-crew: could not score a worker's command: ${String(error)}`, { to: 'debug' }),
         )
@@ -624,8 +680,8 @@ const trackGadget = async (
     return ran
   } finally {
     mainCallsRunning = Math.max(0, mainCallsRunning - 1)
-    // A command may have changed files or what git says of them.
-    if (command !== undefined) queueTreeRefresh($)
+    // A command may have changed files or what git says of them; one that only looks can't.
+    if (command !== undefined && !isLookOnly(command)) queueTreeRefresh($)
     void finishGadget($, since, command === undefined ? 'skipped' : outcome, command ?? '').catch((error: unknown) =>
       $.ui.log(`mochi-crew: could not put a gadget away: ${String(error)}`, { to: 'debug' }),
     )
@@ -664,7 +720,7 @@ const finishGadget = async (
       : current,
   )
   if (outcome === 'failed') await releaseBug($, command, end)
-  if (outcome === 'passed') await fightBug($, end)
+  if (outcome === 'passed') await fightBug($, command, end)
   await scoreCommand($, command, outcome)
 }
 
@@ -681,25 +737,27 @@ const celebrateGreenTests = async ($: EngineInterface): Promise<void> => {
   await say($, 'tests', '')
 }
 
-/** A failed command lets a bug loose, unless one already is. */
+/** A failed command lets a bug loose, unless one already is or the command only looked at something. */
 const releaseBug = async ($: EngineInterface, command: string, now: number): Promise<void> => {
+  const checks = checksOf(command)
+  if (checks.length === 0 || isLookOnly(command)) return
   let hasSpawned = false
   await update($, bug, current => {
-    const next = spawnBug(current, safeDetail(command, 20), now)
-    hasSpawned = next !== current
+    const next = spawnBug(current, { command: safeDetail(command, 20), checks }, now)
+    hasSpawned = !isBugAlive(current)
     return next
   })
   if (hasSpawned) await say($, 'bug', '')
 }
 
-/** A passing command squashes a live bug: burst, XP and a badge. */
-const fightBug = async ($: EngineInterface, now: number): Promise<void> => {
+/** A passing re-run of what failed squashes the bug: burst, XP and a badge. */
+const fightBug = async ($: EngineInterface, command: string, now: number): Promise<void> => {
   // Decided inside the update, so two passing commands at once squash (and pay for) one bug.
   let hasSquashed = false
   await update($, bug, current => {
-    if (!isBugAlive(current)) return current
-    hasSquashed = true
-    return squashBug(current, now)
+    const next = squashBug(current, command, now)
+    hasSquashed = next !== current
+    return next
   })
   if (!hasSquashed) return
   await note($, { kind: 'fix' })
@@ -741,6 +799,7 @@ const beginTurn = async ($: EngineInterface, turnId: string): Promise<void> => {
   const now = await $.clock.now()
   // A late or replayed start of a turn already seen (even one already handed back) changes nothing.
   await update($, turn, (current): Turn | null => (current?.turnId === turnId ? current : startTurn(turnId, now)))
+  await update($, bug, current => dropStaleBug(current, now))
   // A new prompt: last turn's live file is no longer live.
   await update($, treeFocus, (): TreeFocus | null => NO_FOCUS)
   await update($, activity, (current): MascotActivity =>
@@ -754,7 +813,9 @@ const endTurn = async ($: EngineInterface, turnId: string, outcome: TurnOutcome,
   // Keyed by turn id: a prompt queued right behind this turn may already have started a new
   // ledger (this turn's then waits in `previous`), and a repeated completion pays nothing.
   let bonus = 0
+  let edits = 0
   await update($, ledger, (current): TurnLedger => {
+    edits = editsOfTurn(current, turnId)
     const settled = settleTurn(current, turnId, outcome)
     bonus = settled.bonus
     return settled.ledger
@@ -769,6 +830,7 @@ const endTurn = async ($: EngineInterface, turnId: string, outcome: TurnOutcome,
   // The turn is handed back: no file is in hand any more, the tree points at the last one.
   if (!isDuplicate) await update($, treeFocus, (): TreeFocus | null => NO_FOCUS)
   if (!isDuplicate) await note($, { kind: 'turn', durationMs })
+  if (!isDuplicate) await update($, history, current => addSample(current, sampleOf(outcome, durationMs, edits)))
   if (bonus > 0) {
     await note($, { kind: 'shipped' })
     await saveStats($, score => ({ ...score, xp: score.xp + bonus }))
@@ -809,6 +871,7 @@ const runMascotCommand = async ($: EngineInterface, args: string): Promise<strin
   switch (command.kind) {
     case 'open':
       await $.ui.open({ id: PANE, title: TITLE })
+      queueTreeRefresh($)
       return 'Mochi crew pane opened.'
     case 'list': {
       const current = await read($, outfit)
@@ -844,6 +907,16 @@ const runMascotCommand = async ($: EngineInterface, args: string): Promise<strin
       return (await persist($, STORE.isTreeOn, isOn))
         ? `File tree ${isOn ? 'on' : 'off'}.`
         : `File tree ${isOn ? 'on' : 'off'} (could not save it for next time).`
+    }
+    case 'tab':
+      await $.ui.open({ id: PANE, title: TITLE })
+      await selectTab($, command.tab)
+      return `Mochi's ${command.tab} tab is open.`
+    case 'scene': {
+      const next = await update($, sceneSetting, current => command.setting ?? nextSceneSetting(current))
+      $.ui.invalidate('ui.render')
+      const isSaved = await persist($, STORE.sceneSetting, next)
+      return `${SCENE_REPLIES[next]}${isSaved ? '' : ' (could not save it for next time)'}`
     }
     case 'tutor':
       return runTutorCommand($, command.action)
@@ -904,6 +977,7 @@ const finite = (value: number | undefined): number | undefined =>
 const toMeasure = (e: SessionMeasureInput): Measure => {
   const tokens = finite(e.context.tokens)
   const percent = finite(e.context.percent)
+  const cacheExpiresAt = finite(e.promptCache?.expiresAt)
   return {
     // A fill is drawn only when both halves of it are real numbers.
     tokens: percent === undefined ? undefined : tokens,
@@ -914,6 +988,7 @@ const toMeasure = (e: SessionMeasureInput): Measure => {
       return percentUsed === undefined ? [] : [{ kind: window.kind, percentUsed }]
     }),
     costUsd: finite(e.cost?.usd),
+    ...(cacheExpiresAt === undefined ? {} : { cacheExpiresAt }),
   }
 }
 
@@ -941,6 +1016,7 @@ const resetConversation = async ($: EngineInterface): Promise<void> => {
   await update($, tutorSession, (): TutorSession => FRESH_TUTOR_SESSION)
   await update($, meterAlerts, (): readonly string[] => NO_ALERTS)
   await update($, meterMeasure, (): Measure | null => NO_MEASURE)
+  await update($, contextTrail, (): readonly number[] => NO_TRAIL)
 }
 
 /** Toasts each heads-up the latest figures newly call for, once per crossing. */
@@ -985,13 +1061,17 @@ const idleAt = async ($: EngineInterface, isWorking: boolean): Promise<number | 
 /** Everything the HUD's meter rows show, read from state only (the pane draws from this). */
 const readMeterView = async ($: EngineInterface, isWorking: boolean): Promise<MeterView> => {
   const idleMs = await idleAt($, isWorking)
+  const measure = await read($, meterMeasure)
+  const expiresAt = measure?.cacheExpiresAt
+  const cacheLeftMs = expiresAt === undefined ? undefined : Math.max(0, expiresAt - (await $.clock.now()))
   return {
     modelId: await read($, meterModel),
     provider: await read($, meterProvider),
-    measure: await read($, meterMeasure),
+    measure,
     cache: await read($, meterCache),
     idleMs,
-    isCold: idleMs !== null && isCertainlyCold(idleMs, ttlEnv),
+    isCold: idleMs !== null && (cacheLeftMs === undefined ? isCertainlyCold(idleMs, ttlEnv) : cacheLeftMs === 0),
+    ...(cacheLeftMs === undefined ? {} : { cacheLeftMs }),
   }
 }
 
@@ -1065,7 +1145,7 @@ const TUTOR_CONSENT_VERSION = 2
 const REVIEW_ROUND_MAX = 5
 /** Text props for each tutor tone: the meter's, and green for a right answer. */
 const TUTOR_TONES: Readonly<Record<TutorTone, { color?: string; dimColor?: boolean; bold?: boolean }>> = {
-  ...METER_TONES,
+  ...HUD_TONES,
   good: { color: THEME.good },
 }
 /** Border props for each card frame: the accent for a face, green or red for a verdict, dim otherwise. */
@@ -1240,6 +1320,10 @@ const tutorPaneNow = async ($: EngineInterface): Promise<UiPane | undefined> => 
   }
 }
 
+/** The tree is read only while its own tab shows, so the tutor asks for git's current view itself. */
+const readTreeForTutor = ($: EngineInterface): Promise<void> =>
+  readTree($).catch((error: unknown) => $.ui.log(`mochi-crew: tutor could not read the project's changes: ${String(error)}`, { to: 'debug' }))
+
 /**
  * Opens or raises the tutor tab on the screen it was left on, the notice first until it is
  * accepted; it never starts a round. Returns the toast saying how to reach the tab when it did
@@ -1247,6 +1331,8 @@ const tutorPaneNow = async ($: EngineInterface): Promise<UiPane | undefined> => 
  */
 const openTutor = async ($: EngineInterface, pending?: TutorPending): Promise<string | null> => {
   await loadTutor($)
+  // Home offers a quiz when git shows changes.
+  await readTreeForTutor($)
   const shown = await showTutor($, { kind: 'open', hasConsent: await hasTutorConsent($), ...(pending === undefined ? {} : { pending }) })
   const opened = await $.ui.open({ id: TUTOR_PANE, title: TUTOR_TITLE, focus: true })
   const pane = await tutorPaneNow($)
@@ -1504,6 +1590,7 @@ const readChanges = async ($: EngineInterface, root: string, touched: readonly T
 
 /** The masked digest of the project and this session (C.4); its reads run in parallel, and a part that fails is left out. */
 const gatherDigest = async ($: EngineInterface, root: string, focus: TutorFocus, touched: readonly TouchedFile[]): Promise<Digest> => {
+  await readTreeForTutor($)
   const snapshot = await read($, tree)
   const [log, changes, lsFiles, rows, newFiles] = await Promise.all([
     tutorGit($, root, logArgs()),
@@ -2414,7 +2501,24 @@ const readTree = async ($: EngineInterface): Promise<void> => {
   $.ui.invalidate('ui.render')
 }
 
-/** Asks for a fresh read while the tree is on; off the caller's path, failures logged. */
+/** Whether the pane is still open; assumed so when the engine can't say. */
+const isPaneOpen = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    return (await $.ui.panes()).some(pane => pane.id === PANE)
+  } catch (error: unknown) {
+    $.ui.log(`mochi-crew: could not list panes: ${String(error)}`, { to: 'debug' })
+    return true
+  }
+}
+
+/** Whether anyone would see a fresh tree: it is on, its tab shows, and the pane is open. */
+const isTreeWatched = async ($: EngineInterface): Promise<boolean> =>
+  (await read($, isTreeOn)) && (await read($, hudTab)) === 'files' && isPaneOpen($)
+
+/**
+ * Asks for a fresh read while someone is watching the tree; off the caller's path, failures
+ * logged. Showing the tab or opening the pane asks again, so an unwatched tree costs nothing.
+ */
 const queueTreeRefresh = ($: EngineInterface): void => {
   if (treeReading !== undefined) {
     isTreeReadDue = true
@@ -2424,7 +2528,7 @@ const queueTreeRefresh = ($: EngineInterface): void => {
     for (;;) {
       isTreeReadDue = false
       try {
-        if (await read($, isTreeOn)) await readTree($)
+        if (await isTreeWatched($)) await readTree($)
       } catch (error: unknown) {
         $.ui.log(`mochi-crew: could not read the file tree: ${String(error)}`, { to: 'debug' })
       }
@@ -2589,6 +2693,12 @@ const openInEditor = async ($: EngineInterface, worktree: string | undefined, pa
   return `Could not open ${shown}: no editor found (set VISUAL to code, cursor or zed).`
 }
 
+/** A control in the pane: a button its key also presses while the pane has the keys. */
+type PaneControl = { readonly key: string; readonly hotkey: string; readonly label: string; readonly onPress: () => void }
+
+/** Cells between controls sharing a row. */
+const CONTROL_GAP = 2
+
 export const register: Register = (on, options) => {
   tutorConfig = parseTutorConfig(options)
   on('session.end', async ($, e, next) => {
@@ -2611,7 +2721,9 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => (logFailure($, 'session.end', next.error), next(e)))
 
   on('session.measure', async ($, e, next) => {
-    await update($, meterMeasure, (): Measure | null => toMeasure(e))
+    const measured = toMeasure(e)
+    await update($, meterMeasure, (): Measure | null => measured)
+    await update($, contextTrail, trail => addContextPoint(trail, measured.percent))
     await refreshProvider($, e.rateLimits.map(window => window.kind))
     await refreshModel($)
     await raiseAlerts($)
@@ -2630,13 +2742,15 @@ export const register: Register = (on, options) => {
       await $.command.register({
         name,
         description: 'Open the Mochi crew pane, read the session journal or meter, show the file tree, quiz you on the project, set the session badge, change outfit, toggle sound',
-        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
+        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
       })
     }
+    // The tree is read only for an open pane, so its first read waits for this one to open.
     void $.ui.open({ id: PANE, title: TITLE })
+      .then(() => queueTreeRefresh($))
+      .catch((error: unknown) => $.ui.log(`mochi-crew: could not open the pane: ${String(error)}`, { to: 'debug' }))
     // The host reads go off the start-up path, so Mochi and /mascot never wait on them.
     void startMeter($).catch((error: unknown) => $.ui.log(`mochi-crew: meter could not start: ${String(error)}`, { to: 'debug' }))
-    queueTreeRefresh($)
     // Tinting the tab waits on osascript, so it runs behind the start; a `-p` run is never badged.
     if (e.isInteractive) startBadge($, await $.session.id())
 
@@ -2730,84 +2844,84 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const current = await read($, activity)
-    const score = await read($, stats)
+    const tab = await read($, hudTab)
+    const now = await $.clock.now()
+    // Only the terminal draws the scene.
+    const isTerminal = e.surface === 'terminal'
+    const { Box, Text, Button } = $.ui.resolve(e)
+
+    const setting = await read($, sceneSetting)
+    const isTreeShown = await read($, isTreeOn)
+    const soundOn = await read($, isSoundOn)
+    const press = (action: () => Promise<string | null>) => () => void pressButton($, action)
+    const tabs: readonly PaneControl[] = HUD_TABS.map((name, index) => ({
+      key: `tab-${name}`, hotkey: String(index + 1), label: name, onPress: press(async () => (await selectTab($, name), null)),
+    }))
+    const controls: readonly PaneControl[] = [
+      { key: 'tutor', hotkey: 'q', label: 'tutor', onPress: press(() => openTutor($)) },
+      ...(isTerminal ? [{ key: 'scene', hotkey: 'v', label: 'scene', onPress: press(() => runMascotCommand($, 'scene')) }] : []),
+      ...(tab === 'files' ? [{ key: 'files', hotkey: 't', label: isTreeShown ? 'tree off' : 'tree on', onPress: press(() => runMascotCommand($, 'files')) }] : []),
+      ...(tab === 'mochi' ? [
+        { key: 'pet', hotkey: 'p', label: 'pet', onPress: press(() => react($, 'pet')) },
+        { key: 'feed', hotkey: 'f', label: 'feed', onPress: press(() => react($, 'feed')) },
+        { key: 'dance', hotkey: 'd', label: 'dance', onPress: press(() => react($, 'dance')) },
+        { key: 'outfit', hotkey: 'o', label: 'outfit', onPress: press(() => cycleOutfit($)) },
+        { key: 'place', hotkey: 'b', label: 'place', onPress: press(() => cyclePlace($)) },
+        { key: 'sound', hotkey: 's', label: soundOn ? 'mute' : 'sound', onPress: press(() => toggleSound($)) },
+      ] : []),
+    ]
+    const heightIn = (row: readonly PaneControl[], width: number): number =>
+      wrappedRows(row.map(({ hotkey, label }) => `${hotkey}: ${label}`), width - 2, CONTROL_GAP)
+    // Status line, tabs, rule, controls. The Mochi tab's own extra controls come out of its rows,
+    // so the scene is planned the same on every tab and never jumps.
+    const paneRows = e.props.scroll.bodyRows
+    const chromeIn = (width: number): number => 2 + heightIn(tabs, width) + 1
+    const beside = isTerminal && e.props.placement === 'inline' ? planBeside(e.props.bodyColumns, paneRows, chromeIn(MIN_BESIDE_HUD_COLUMNS), setting) : null
+    const columns = beside?.hudColumns ?? e.props.bodyColumns
+    const inner = columns - 2
+    const { scene, bodyBudget } = beside ?? planPane(paneRows, chromeIn(columns), setting, isTerminal)
+    const budget = Math.max(1, bodyBudget - (heightIn(controls, columns) - 1))
+
+    const activityNow = await read($, activity)
+    const currentTurn = await read($, turn)
     const crew = await read($, workers)
     const onStage = crew.filter(worker => worker.leftAt === undefined)
-    const now = await $.clock.now()
-    const { level, intoLevel, needed } = levelOf(score.xp)
-    const wellbeing = careAt(await read($, care), now)
-    const soundOn = await read($, isSoundOn)
-    const liveBug = await read($, bug)
-    const bubble = activeQuip(await read($, quip), now)
-    const badges = await read($, achievements)
-    const currentTurn = await read($, turn)
-    const turnLine = turnLabel(currentTurn)
-    const diary = await read($, journal)
-    const diaryLine = journalLine(diary)
-    const goalLine = missionLine(await read($, missions), diary)
-    // A live bug wins over a round in the tutor tab, which wins over what Mochi is doing.
-    const label = liveBug !== null && isBugAlive(liveBug) && current.kind === 'idle'
-      ? `fighting a bug · ${liveBug.command}`
-      : tutorHudLabel(await read($, tutor)) ?? activityLabel(current, now, isThinking(currentTurn))
-    const { Box, Text, Button } = $.ui.resolve(e)
-    // Only the terminal draws the scene above the HUD.
-    const isTerminal = e.surface === 'terminal'
-    // One accent (the theme's own Claude orange); red and green only when something needs you.
-    const columns = e.props.bodyColumns
-    const barWidth = barWidthFor(columns)
-    const rule = ruleFor(columns)
-    const meterView = await readMeterView($, isThinking(currentTurn))
-    const meter = meterRows(meterView, barWidth)
-    const isTreeShown = await read($, isTreeOn)
-    const hudExtras = {
-      hasBubble: bubble !== null,
-      hasTurnLine: turnLine !== null,
-      workerCount: onStage.length,
-      meterRows: meter.length,
-      hasTreeLine: isTreeShown,
-    }
-    const sceneRows = isTerminal ? SCENE_ROWS : 0
-    const { isCompact } = hudPlan(e.props.scroll.bodyRows, sceneRows, hudExtras)
-    // The file tree gets only the rows the HUD leaves; too few, and it folds into one line.
-    const snapshot = isTreeShown ? await read($, tree) : null
-    const focus = await read($, treeFocus)
-    const touchedFiles = await read($, treeTouched)
-    const toggles = await read($, treeToggles)
-    const worktreeToggles = await read($, treeWorktreeToggles)
-    const treeSpace = snapshot !== null && !isCompact ? treeBudget(e.props.scroll.bodyRows, sceneRows, hudExtras) : 0
-    const allTreeRows = snapshot !== null && treeSpace >= MIN_TREE_ROWS
-      ? sessionTreeRows({ snapshot, focus, touched: touchedFiles, toggles, worktreeToggles })
-      : null
-    const shownTree = allTreeRows === null ? null : windowRows(allTreeRows, anchorOf(allTreeRows, touchedFiles, focus), treeSpace)
-    isTreePulsing = isTerminal && shownTree !== null && isThinking(currentTurn) && shownTree.rows.some(row => row.tone === 'active')
-    const isPulseLit = !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
-    const foldedTree = isTreeShown && shownTree === null ? treeLine(focus, touchedFiles) ?? 'nothing touched yet' : null
-    const crewLine = isCompact ? crewSummary(onStage) : null
-    const meterLine = isCompact ? meterSummary(meterView) : null
-    const isTrouble = (current.kind === 'done' && current.hasFailed) || isBugAlive(liveBug)
-    const bar = (key: string, fraction: number) => {
-      const { filled, empty } = barCells(fraction, barWidth)
+    const looseBug = await read($, bug)
+    const liveBug = isBugAlive(looseBug) ? looseBug : null
+    const isWorking = isThinking(currentTurn)
+
+    /** The tree tab's rows, drawn from the last read; only this tab reads the tree's state. */
+    const drawTree = async () => {
+      if (!isTreeShown) return <Text dimColor>The file tree is off.</Text>
+      const snapshot = await read($, tree)
+      const focus = await read($, treeFocus)
+      const touchedFiles = await read($, treeTouched)
+      if (snapshot === null || budget <= MIN_TREE_ROWS) {
+        return hudRow({ key: 'files', rank: 0, cells: [{ text: gutter('files'), tone: 'label' }, { text: treeLine(focus, touchedFiles) ?? 'nothing touched yet', tone: focus === null ? 'value' : 'accent' }] })
+      }
+      const rows = sessionTreeRows({ snapshot, focus, touched: touchedFiles, toggles: await read($, treeToggles), worktreeToggles: await read($, treeWorktreeToggles) })
+      const shown = windowRows(rows, anchorOf(rows, touchedFiles, focus), budget - 1)
+      // The ticker drives the pulse, and it rests without a scene: the mark then stays lit.
+      isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
       return (
-        <Text key={key}>
-          <Text color={ACCENT}>{BAR_GLYPH.repeat(filled)}</Text>
-          <Text color={TRACK}>{BAR_GLYPH.repeat(empty)}</Text>
-        </Text>
+        <Box flexDirection="column" alignItems="flex-start">
+          <Text wrap="truncate-end">
+            <Text dimColor>{gutter('files')}</Text>
+            <Text bold>{snapshot.rootName}</Text>
+            <Text dimColor>{snapshot.branch === undefined ? '' : `  ${snapshot.branch}`}</Text>
+          </Text>
+          {shown.above > 0 && <Text dimColor>  ↑ {shown.above} more</Text>}
+          {shown.rows.map(treeEntry)}
+          {shown.below > 0 && <Text dimColor>  ↓ {shown.below} more</Text>}
+        </Box>
       )
     }
-    const vital = (name: string, value: number) => (
-      <Text>
-        <Text dimColor>{gutter(name)}</Text>
-        <Text>{column(String(value), 3)}  </Text>
-        {bar(name, value / 100)}
-        <Text color={THEME.alert}>  {vitalNote(value)}</Text>
-      </Text>
-    )
 
     const treeEntry = (row: TreeRow) => {
-      const parts = rowParts(row, columns - 2)
+      const parts = rowParts(row, inner)
       const workerColor = row.workerId === undefined ? undefined : hatOf(row.workerId).text
       const isActive = row.tone === 'active'
+      const isPulseLit = !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
       const glyphColor = isActive ? (isPulseLit ? ACCENT : TRACK) : workerColor
       const nameColor = isActive ? ACCENT : workerColor
       const isDim = row.tone === 'dim'
@@ -2843,124 +2957,117 @@ export const register: Register = (on, options) => {
       )
     }
 
+    // Truncated, never wrapped: a wrapped row would push the controls out of view.
+    const hudRow = (row: HudRow) => (
+      <Text key={row.key} wrap="truncate-end">
+        {row.cells.map((cell, index) => (
+          <Text key={String(index)} {...(index === 0 && row.workerId !== undefined ? { color: hatOf(row.workerId).text } : HUD_TONES[cell.tone])}>{cell.text}</Text>
+        ))}
+      </Text>
+    )
+
+    /** Each tab reads only the state it draws, so a change to another tab's figures redraws nothing. */
+    const drawTab = async () => {
+      switch (tab) {
+        case 'now': {
+          const diary = await read($, journal)
+          const done = await read($, missions)
+          const focus = await read($, treeFocus)
+          return nowRows({
+            bug: liveBug,
+            crew: onStage,
+            meter: await readMeterView($, isWorking),
+            filesLine: treeLine(focus, await read($, treeTouched)),
+            isFileLive: focus !== null,
+            missionLine: missionLine(done, diary),
+            missionCount: missionCount(done),
+            journalLine: journalLine(diary),
+          }, columns, budget).map(hudRow)
+        }
+        case 'stats':
+          return statsRows({
+            meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history),
+          }, columns, budget).map(hudRow)
+        case 'files':
+          return [await drawTree()]
+        case 'mochi': {
+          const wellbeing = careAt(await read($, care), now)
+          return mochiRows({
+            stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
+            badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
+          }, columns, budget).map(hudRow)
+        }
+      }
+    }
+    // Set again by the tree when it draws a live row; any other tab stops the pulse.
+    isTreePulsing = false
+    const body = await drawTab()
+
+    // One status line. A bug still wins over a quiz; with no quiz, whose turn it is comes first
+    // (the Now tab keeps the bug in view), then the bug, then what Mochi is doing.
+    const isIdle = activityNow.kind === 'idle'
+    const quizLine = tutorHudLabel(await read($, tutor))
+    const turnLine = isIdle ? turnLabel(currentTurn) : null
+    const bugLine = isIdle && liveBug !== null ? `fighting a bug · ${liveBug.command}` : null
+    const status = quizLine === null ? turnLine ?? bugLine ?? activityLabel(activityNow, now, isWorking) : bugLine ?? quizLine
+    const isTurnShown = quizLine === null && turnLine !== null
+    const isTrouble = (activityNow.kind === 'done' && activityNow.hasFailed) || (isTurnShown && isTurnTrouble(currentTurn)) ||
+      (!isTurnShown && liveBug !== null)
+    const bubble = activeQuip(await read($, quip), now)
+
+    const control = (item: PaneControl) => <Button key={item.key} hotkey={item.hotkey} plain label={item.label} onPress={item.onPress} />
     const hud = (
       <Box flexDirection="column" alignItems="flex-start" paddingX={1}>
-        {bubble !== null && <Text italic dimColor>  “{bubble.text}”</Text>}
-        <Text>
+        <Text wrap="truncate-end">
           <Text color={isTrouble ? THEME.alert : ACCENT}>▍ </Text>
-          <Text bold color={isTrouble ? THEME.alert : undefined}>{label}</Text>
+          <Text bold color={isTrouble ? THEME.alert : isTurnShown ? THEME.good : undefined}>{status}</Text>
+          {bubble !== null && <Text italic dimColor>  “{bubble.text}”</Text>}
         </Text>
-        {turnLine !== null && <Text color={isTurnTrouble(currentTurn) ? THEME.alert : THEME.good}>  {turnLine}</Text>}
-        {!isCompact && <Text dimColor>{rule}</Text>}
-        <Text>
-          <Text dimColor>{gutter('level')}</Text>
-          <Text bold>{column(String(level), 3)}  </Text>
-          {bar('xp', intoLevel / needed)}
-          <Text dimColor>  {intoLevel}/{needed}</Text>
-        </Text>
-        {vital('mood', wellbeing.mood)}
-        {vital('energy', wellbeing.energy)}
-        <Text>
-          <Text dimColor>{gutter('streak')}</Text>
-          <Text color={score.combo > 1 ? ACCENT : undefined}>{column(comboBadge(score.combo) || '–', 3)}  </Text>
-          <Text dimColor>badges </Text>
-          <Text>{badges.length}/{ACHIEVEMENTS.length}</Text>
-        </Text>
-        {!isCompact && <Text dimColor>{rule}</Text>}
-        <Text>
-          <Text dimColor>{gutter('next')}</Text>
-          <Text>{goalLine}</Text>
-          <Text dimColor>  {missionCount(await read($, missions))}</Text>
-        </Text>
-        {!isCompact && diaryLine !== null && (
-          <Text>
-            <Text dimColor>{gutter('log')}</Text>
-            <Text dimColor>{diaryLine}</Text>
-          </Text>
-        )}
-        {!isCompact && meter.length > 0 && <Text dimColor>{rule}</Text>}
-        {!isCompact && meter.map(row => (
-          // Truncated, never wrapped: a wrapped row would push the controls out of view.
-          <Text key={row.key} wrap="truncate-end">
-            {row.cells.map((cell, index) => (
-              <Text key={String(index)} {...METER_TONES[cell.tone]}>{cell.text}</Text>
-            ))}
-          </Text>
-        ))}
-        {meterLine !== null && (
-          <Text wrap="truncate-end">
-            <Text dimColor>{gutter('meter')}</Text>
-            <Text>{meterLine}</Text>
-          </Text>
-        )}
-        {crewLine !== null && (
-          <Text>
-            <Text dimColor>{gutter('crew')}</Text>
-            <Text>{crewLine}</Text>
-          </Text>
-        )}
-        {!isCompact && onStage.slice(0, MAX_VISIBLE_WORKERS).map(worker => {
-          const role = ROLE_INFO[roleFor(worker.type)]
-          return (
-            <Text key={worker.id}>
-              <Text color={hatOf(worker.id).text}>{gutter(role.tag)}</Text>
-              <Text>{role.title}</Text>
-              <Text dimColor> · {workerNote(worker)}</Text>
-            </Text>
-          )
-        })}
-        {!isCompact && onStage.length > MAX_VISIBLE_WORKERS && (
-          <Text dimColor>{gutter('')}+{onStage.length - MAX_VISIBLE_WORKERS} more on the crew</Text>
-        )}
-        {foldedTree !== null && (
-          <Text wrap="truncate-end">
-            <Text dimColor>{gutter('files')}</Text>
-            <Text color={focus === null ? undefined : ACCENT}>{foldedTree}</Text>
-          </Text>
-        )}
-        {shownTree !== null && snapshot !== null && <Text dimColor>{rule}</Text>}
-        {shownTree !== null && snapshot !== null && (
-          <Text wrap="truncate-end">
-            <Text dimColor>{gutter('files')}</Text>
-            <Text bold>{snapshot.rootName}</Text>
-            <Text dimColor>{snapshot.branch === undefined ? '' : `  ${snapshot.branch}`}</Text>
-          </Text>
-        )}
-        {shownTree !== null && shownTree.above > 0 && <Text dimColor>  ↑ {shownTree.above} more</Text>}
-        {shownTree?.rows.map(treeEntry)}
-        {shownTree !== null && shownTree.below > 0 && <Text dimColor>  ↓ {shownTree.below} more</Text>}
-        <Box flexDirection="row" gap={2}>
-          <Button key="pet" hotkey="p" plain label="pet" onPress={() => void pressButton($, () => react($, 'pet'))} />
-          <Button key="feed" hotkey="f" plain label="feed" onPress={() => void pressButton($, () => react($, 'feed'))} />
-          <Button key="dance" hotkey="d" plain label="dance" onPress={() => void pressButton($, () => react($, 'dance'))} />
-          <Button key="outfit" hotkey="o" plain label="outfit" onPress={() => void pressButton($, () => cycleOutfit($))} />
-          <Button key="place" hotkey="b" plain label="place" onPress={() => void pressButton($, () => cyclePlace($))} />
-          <Button key="sound" hotkey="s" plain label={soundOn ? 'mute' : 'sound'} onPress={() => void pressButton($, () => toggleSound($))} />
-          <Button key="files" hotkey="t" plain label="files" onPress={() => void pressButton($, () => runMascotCommand($, 'files'))} />
-          <Button key="tutor" hotkey="q" plain label="tutor" onPress={() => void pressButton($, () => openTutor($))} />
+        <Box flexDirection="row" flexWrap="wrap" columnGap={CONTROL_GAP}>
+          {tabs.map(item => item.key === `tab-${tab}`
+            ? (
+              <Button key={item.key} hotkey={item.hotkey} plain onPress={item.onPress}>
+                <Text bold inverse color={ACCENT}>{item.label}</Text>
+              </Button>
+            )
+            : control(item))}
         </Box>
+        <Text dimColor>{ruleFor(columns)}</Text>
+        {body}
+        <Box flexDirection="row" flexWrap="wrap" columnGap={CONTROL_GAP}>{controls.map(control)}</Box>
       </Box>
     )
 
-    if (e.surface !== 'terminal') {
-      // Raster is terminal-only; other surfaces get the HUD alone.
-      hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => $.ui.invalidate('ui.render'))
+    sceneSize = scene
+    if (scene === null) {
+      // No ticker runs without a scene, so time-based text gets a slow beat of its own.
+      hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => {
+        void beat($).catch((error: unknown) => $.ui.log(`mochi-crew: HUD refresh failed: ${String(error)}`, { to: 'debug' }))
+      })
+      if (activityNow.kind === 'done' || bubble !== null || crew.length > 0) ensureTicker($)
       return hud
     }
 
-    sceneWidth = sceneWidthFor(e.props.bodyColumns)
+    hudRefresh?.cancel()
+    hudRefresh = undefined
+    sceneWidth = beside?.sceneColumns ?? sceneWidthFor(columns)
     ensureTicker($)
-    const { Raster } = $.ui.resolve(e)
-    const sceneCells = cellsFor(await frameInput($, now, current, crew))
+    const elements = $.ui.resolve(e)
+    if (!('Raster' in elements)) return hud
+    const sceneCells = cellsFor(await frameInput($, now, activityNow, crew), scene)
     paintedCells = sceneCells
+    const room = <elements.Raster key={SCENE_KEY} columns={sceneWidth} rows={SCENE_ROWS[scene]} cells={sceneCells} />
+    if (beside !== null) {
+      return (
+        <Box flexDirection="row" columnGap={BESIDE_GAP} alignItems="flex-start">
+          {room}
+          <Box flexDirection="column" width={columns}>{hud}</Box>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column" alignItems="center">
-        <Raster
-          key={SCENE_KEY}
-          columns={sceneWidth}
-          rows={SCENE_ROWS}
-          cells={sceneCells}
-        />
+        {room}
         {hud}
       </Box>
     )
