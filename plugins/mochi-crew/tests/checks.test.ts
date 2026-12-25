@@ -91,5 +91,6 @@ describe('what a failed line leaves to prove', () => {
 
   test('the text of an unknown command is not kept', async () => {
     expect(checksOf('curl -H "Authorization: Bearer sk-test-123456789" http://a.test').join()).not.toContain('sk-test')
+    expect(checksOf('make API_TOKEN=sk-test-123456789 deploy').join()).toMatch(/^make deploy#\w+$/)
   })
 })

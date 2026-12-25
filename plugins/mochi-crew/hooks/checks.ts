@@ -61,7 +61,9 @@ const checkOf = (part: string): string | undefined => {
     // `npm run test` and `npm test` are the same script.
     if (word === 'run' && verbs.length === 0 && depth === 1) continue
     if (VALUE_OPTIONS.has(word)) targets.push(word, args[++i] ?? '')
-    else if (word.startsWith('-')) targets.push(...(word.includes('=') ? [word] : []))
+    // `make TOKEN=x deploy`: a setting, not the verb, and its value is not kept as text.
+    else if (word.includes('=')) targets.push(word)
+    else if (word.startsWith('-')) continue
     else verbs.push(word)
   }
   const name = [program, ...verbs].join(' ')
