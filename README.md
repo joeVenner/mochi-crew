@@ -133,7 +133,7 @@ trend          ▁▅      of 100%
         ▁▂▃▅▇████▅▇██
 cache   91%  warm 4m more
 input   ████████████████▒░
-        █ cached  ▒ stored  ░ new
+        █ cached ▒ stored ░ new
 5h       34  ━━━━━━━━━━━━━━━━  7d 12%
 turns   ▁▂▁▄▇▁▃▂▁▅▃  avg 59s
 edits   ▁▁▂▁▃▄▁▅▆▁▇  37 total

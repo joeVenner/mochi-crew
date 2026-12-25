@@ -60,16 +60,20 @@ export type Share = { readonly value: number; readonly glyph: string; readonly t
 
 /**
  * Parts of a whole on one row of exactly `width` cells (none when the whole is zero). Every
- * non-zero part gets at least one cell, taken from the largest, so a small share stays visible.
+ * non-zero part gets a cell, taken from the largest, so a small share stays visible; only a row
+ * with fewer cells than parts leaves some out.
  */
 export const shareBar = (shares: readonly Share[], width: number): readonly HudCell[] => {
   const total = shares.reduce((sum, share) => sum + Math.max(0, share.value), 0)
   if (total <= 0 || width <= 0) return []
   const sizes = shares.map(share => (share.value <= 0 ? 0 : Math.max(1, Math.round((share.value / total) * width))))
-  const largest = sizes.indexOf(Math.max(...sizes))
-  const spare = width - sizes.reduce((sum, size) => sum + size, 0)
+  // Rounding leaves the row a few cells off: settle them one at a time on whichever part is largest.
+  for (let sum = sizes.reduce((all, size) => all + size, 0); sum !== width; sum += sum < width ? 1 : -1) {
+    const largest = sizes.indexOf(Math.max(...sizes))
+    sizes[largest] = (sizes[largest] ?? 0) + (sum < width ? 1 : -1)
+  }
   return shares.flatMap((share, index) => {
-    const size = Math.max(0, (sizes[index] ?? 0) + (index === largest ? spare : 0))
+    const size = sizes[index] ?? 0
     return size === 0 ? [] : [{ text: share.glyph.repeat(size), tone: share.tone }]
   })
 }

@@ -164,8 +164,8 @@ const cacheMix = (view: MeterView, width: number): readonly HudRow[] => {
       key: 'cache-legend',
       rank: 5,
       cells: [
-        { text: `${gutter('')}█`, tone: 'accent' }, { text: ' cached  ', tone: 'dim' },
-        { text: '▒', tone: 'accent' }, { text: ' stored  ', tone: 'dim' },
+        { text: `${gutter('')}█`, tone: 'accent' }, { text: ' cached ', tone: 'dim' },
+        { text: '▒', tone: 'accent' }, { text: ' stored ', tone: 'dim' },
         { text: '░ new', tone: 'dim' },
       ],
     },

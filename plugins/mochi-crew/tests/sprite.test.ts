@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Bug, MascotActivity, OutfitName, Reaction, Turn, Worker } from '../types'
 import type { Feeling } from '../hooks/care'
 import { OUTFIT_NAMES } from '../hooks/outfits'
-import { DONE_MS, SCENE_ROWS, cellsFor, sceneFor } from '../hooks/sprite'
+import { DONE_MS, SCENE_ROWS, cellsFor, isNapping, sceneFor } from '../hooks/sprite'
 import { HOME_X, ROUTINE_MS, SLEEP_MS, idleMoment, settle } from '../hooks/behavior'
 import { MAX_SCENE_WIDTH, MIN_SCENE_WIDTH } from '../hooks/world'
 
@@ -236,5 +236,25 @@ describe('clear floor scene', () => {
       // One check per frame over the whole band: one per pixel took longer than the test may run.
       expect(pixels.subarray(14 * 64, 32 * 64).includes(LEAF)).toBe(false)
     }
+  })
+})
+
+describe('napping', () => {
+  const LATE = 10 * 60_000
+  const asleep = { activity: IDLE, tick: 0, workers: [], now: LATE, outfit: 'classic', width: MIN_SCENE_WIDTH, hour: 12, feeling: 'okay', reaction: null, bug: null, turn: null } as const
+
+  test('only a long-idle Mochi alone on stage naps', async () => {
+    expect(isNapping(asleep)).toBe(true)
+    expect(isNapping({ ...asleep, now: 0 })).toBe(false)
+    expect(isNapping({ ...asleep, activity: EDITING })).toBe(false)
+    expect(isNapping({ ...asleep, activity: SUCCESS })).toBe(false)
+  })
+
+  test('company, a reaction, a bug or a turn keeps frames coming', async () => {
+    expect(isNapping({ ...asleep, workers: [{ id: 'a', type: 'Explore', description: 'x', joinedAt: 0 }] })).toBe(false)
+    expect(isNapping({ ...asleep, reaction: { kind: 'pet', at: LATE } })).toBe(false)
+    expect(isNapping({ ...asleep, bug: { command: 'npm test', checks: ['npm test'], spawnedAt: 0 } })).toBe(false)
+    expect(isNapping({ ...asleep, turn: { phase: 'working', turnId: 't', since: 0 } })).toBe(false)
+    expect(isNapping({ ...asleep, turn: { phase: 'waiting', turnId: 't', since: LATE, outcome: 'answer', durationMs: 1 } })).toBe(false)
   })
 })
