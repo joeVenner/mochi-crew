@@ -836,6 +836,19 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
+  test('with the scene hidden, a turn whose completion was lost still ends', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+    await $.command.run(mascotCommand('scene off'))
+    await $.turn.start({ text: 'go', turnId: 'lost' })
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    await statusShows(ui, 'thinking')
+    await clock.advance(31 * 60_000)
+    expect(await ui.find({ type: 'Text', text: 'thinking' })).toBeUndefined()
+    await ui.unmount()
+  })
+
   test('Outfit cycles to the next outfit', async ($, on) => {
     mock.clock(on)
     mock.store(on)

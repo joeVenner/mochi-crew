@@ -394,20 +394,35 @@ const expireTransients = async ($: EngineInterface, now: number): Promise<void> 
   if (playing !== null && activeReaction(playing, now) === null) await update($, reaction, current => activeReaction(current, now))
 }
 
+/** Settles a finished or abandoned pose; reads first, and writes only when that changes it. */
+const settleActivity = async ($: EngineInterface, now: number): Promise<MascotActivity> => {
+  const shown = await read($, activity)
+  // The write settles the latest value, so an edit that just started is never overwritten.
+  return settle(shown, now, DONE_MS, sceneWidth) === shown
+    ? shown
+    : update($, activity, current => settle(current, now, DONE_MS, sceneWidth))
+}
+
+/** A call still running keeps the turn alive even after its pose has settled (a 40-minute build). */
+const checkTurnWith = ($: EngineInterface, now: number, crew: readonly Worker[]): Promise<void> =>
+  checkTurnAlive($, now, mainCallsRunning > 0 || crew.some(worker => worker.leftAt === undefined))
+
+/** The slow beat of a pane with no scene, where the ticker rests: lost calls and turns still end, and times stay fresh. */
+const beat = async ($: EngineInterface): Promise<void> => {
+  const now = await $.clock.now()
+  await settleActivity($, now)
+  await checkTurnWith($, now, await refreshCrew($, now))
+  $.ui.invalidate('ui.render')
+}
+
 /** One animation step: settle a stale "done", move the crew, then repaint the scene in place. */
 const step = async ($: EngineInterface): Promise<void> => {
   tick += 1
   const now = await $.clock.now()
-  // Settling rarely changes anything: read first and write only when it does. The write
-  // settles the latest value, so an edit that just started is never overwritten.
-  const shown = await read($, activity)
-  const settled = settle(shown, now, DONE_MS, sceneWidth) === shown
-    ? shown
-    : await update($, activity, current => settle(current, now, DONE_MS, sceneWidth))
+  const settled = await settleActivity($, now)
   const crew = await refreshCrew($, now)
   await expireTransients($, now)
-  // A call still running keeps the turn alive even after its pose has settled (a 40-minute build).
-  await checkTurnAlive($, now, mainCallsRunning > 0 || crew.some(worker => worker.leftAt === undefined))
+  await checkTurnWith($, now, crew)
   if (tick % HUD_REFRESH_TICKS === 0 || (isTreePulsing && tick % TREE_PULSE_TICKS === 0)) $.ui.invalidate('ui.render')
   const size = sceneSize
   // With no scene to paint, the ticker only lets the last result and quip fade and workers leave.
@@ -729,7 +744,7 @@ const releaseBug = async ($: EngineInterface, command: string, now: number): Pro
   let hasSpawned = false
   await update($, bug, current => {
     const next = spawnBug(current, { command: safeDetail(command, 20), checks }, now)
-    hasSpawned = next !== current
+    hasSpawned = !isBugAlive(current)
     return next
   })
   if (hasSpawned) await say($, 'bug', '')
@@ -1305,6 +1320,10 @@ const tutorPaneNow = async ($: EngineInterface): Promise<UiPane | undefined> => 
   }
 }
 
+/** The tree is read only while its own tab shows, so the tutor asks for git's current view itself. */
+const readTreeForTutor = ($: EngineInterface): Promise<void> =>
+  readTree($).catch((error: unknown) => $.ui.log(`mochi-crew: tutor could not read the project's changes: ${String(error)}`, { to: 'debug' }))
+
 /**
  * Opens or raises the tutor tab on the screen it was left on, the notice first until it is
  * accepted; it never starts a round. Returns the toast saying how to reach the tab when it did
@@ -1312,10 +1331,8 @@ const tutorPaneNow = async ($: EngineInterface): Promise<UiPane | undefined> => 
  */
 const openTutor = async ($: EngineInterface, pending?: TutorPending): Promise<string | null> => {
   await loadTutor($)
-  // Home offers a quiz when git shows changes, and the tree may not have been read yet.
-  if ((await read($, tree)) === null) {
-    await readTree($).catch((error: unknown) => $.ui.log(`mochi-crew: tutor could not read the project's changes: ${String(error)}`, { to: 'debug' }))
-  }
+  // Home offers a quiz when git shows changes.
+  await readTreeForTutor($)
   const shown = await showTutor($, { kind: 'open', hasConsent: await hasTutorConsent($), ...(pending === undefined ? {} : { pending }) })
   const opened = await $.ui.open({ id: TUTOR_PANE, title: TUTOR_TITLE, focus: true })
   const pane = await tutorPaneNow($)
@@ -1573,6 +1590,7 @@ const readChanges = async ($: EngineInterface, root: string, touched: readonly T
 
 /** The masked digest of the project and this session (C.4); its reads run in parallel, and a part that fails is left out. */
 const gatherDigest = async ($: EngineInterface, root: string, focus: TutorFocus, touched: readonly TouchedFile[]): Promise<Digest> => {
+  await readTreeForTutor($)
   const snapshot = await read($, tree)
   const [log, changes, lsFiles, rows, newFiles] = await Promise.all([
     tutorGit($, root, logArgs()),
@@ -2727,10 +2745,12 @@ export const register: Register = (on, options) => {
         argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
       })
     }
+    // The tree is read only for an open pane, so its first read waits for this one to open.
     void $.ui.open({ id: PANE, title: TITLE })
+      .then(() => queueTreeRefresh($))
+      .catch((error: unknown) => $.ui.log(`mochi-crew: could not open the pane: ${String(error)}`, { to: 'debug' }))
     // The host reads go off the start-up path, so Mochi and /mascot never wait on them.
     void startMeter($).catch((error: unknown) => $.ui.log(`mochi-crew: meter could not start: ${String(error)}`, { to: 'debug' }))
-    queueTreeRefresh($)
     // Tinting the tab waits on osascript, so it runs behind the start; a `-p` run is never badged.
     if (e.isInteractive) startBadge($, await $.session.id())
 
@@ -2878,7 +2898,8 @@ export const register: Register = (on, options) => {
       }
       const rows = sessionTreeRows({ snapshot, focus, touched: touchedFiles, toggles: await read($, treeToggles), worktreeToggles: await read($, treeWorktreeToggles) })
       const shown = windowRows(rows, anchorOf(rows, touchedFiles, focus), budget - 1)
-      isTreePulsing = isTerminal && isWorking && shown.rows.some(row => row.tone === 'active')
+      // The ticker drives the pulse, and it rests without a scene: the mark then stays lit.
+      isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
       return (
         <Box flexDirection="column" alignItems="flex-start">
           <Text wrap="truncate-end">
@@ -3017,7 +3038,9 @@ export const register: Register = (on, options) => {
     sceneSize = scene
     if (scene === null) {
       // No ticker runs without a scene, so time-based text gets a slow beat of its own.
-      hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => $.ui.invalidate('ui.render'))
+      hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => {
+        void beat($).catch((error: unknown) => $.ui.log(`mochi-crew: HUD refresh failed: ${String(error)}`, { to: 'debug' }))
+      })
       if (activityNow.kind === 'done' || bubble !== null || crew.length > 0) ensureTicker($)
       return hud
     }

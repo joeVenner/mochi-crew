@@ -149,6 +149,44 @@ describe('file tree pane', () => {
     await ui.unmount()
   })
 
+  test('a session that starts on the files tab reads the tree once its pane has opened', async ($, on) => {
+    mock.clock(on)
+    project(on)
+    on('store.get', ($, e) => ({ value: e.key === 'hudTab' ? 'files' : undefined }))
+    on('store.set', () => ({ value: undefined }))
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('command.register', ($, e) => ({ value: { command: e.name } }))
+    let isOpen = false
+    on('ui.open', async () => {
+      // The engine takes a few turns of the event loop to place a pane.
+      for (let i = 0; i < 50; i += 1) await Promise.resolve()
+      isOpen = true
+      return { value: { isPlaced: true as const } }
+    })
+    on('ui.panes', () => ({
+      value: isOpen ? [{ id: 'mochi-crew', title: 'Mochi', isShown: true, isFocused: false, isPlaced: true }] : [],
+    }))
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: false })
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await shows(ui, 'main')
+    await shows(ui, 'docs')
+    await ui.unmount()
+  })
+
+  test('the tutor asks git again each time it opens, whichever tab shows', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const disk = project(on)
+    const statusReads = () => disk.runs.filter(argv => argv.includes('status')).length
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await ui.press({ key: 'tutor' })
+    const first = statusReads()
+    expect(first).toBeGreaterThan(0)
+    await ui.press({ key: 'tutor' })
+    expect(statusReads()).toBeGreaterThan(first)
+    await ui.unmount()
+  })
+
   test('on Windows, an edit shows in the tree and a click opens it', async ($, on) => {
     mock.clock(on)
     mock.store(on)
