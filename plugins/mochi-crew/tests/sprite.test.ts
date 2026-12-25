@@ -124,14 +124,14 @@ describe('bug fights', () => {
   const PURPLE = 0x8e24aa
 
   test('a live bug scuttles next to Mochi, who squares up to it', async () => {
-    const bug: Bug = { command: 'npm test', spawnedAt: 0 }
+    const bug: Bug = { command: 'npm test', checks: ['npm test'], spawnedAt: 0 }
     const withBug = scene(IDLE, 1, { bug })
     expect(count(withBug, PURPLE)).toBeGreaterThanOrEqual(10)
     expect(withBug).not.toEqual(scene(IDLE, 2, { bug }))
   })
 
   test('a squashed bug bursts and then vanishes', async () => {
-    const squashed: Bug = { command: 'npm test', spawnedAt: 0, squashedAt: 1000 }
+    const squashed: Bug = { command: 'npm test', checks: ['npm test'], spawnedAt: 0, squashedAt: 1000 }
     const burst = scene(IDLE, 1, { bug: squashed, now: 1300 })
     expect(count(burst, PURPLE)).toBe(0)
     expect(burst).not.toEqual(scene(IDLE, 1, { now: 1300 }))

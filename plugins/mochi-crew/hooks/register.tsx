@@ -8,7 +8,8 @@ import { placeFor } from './badgePalette'
 import { badgeTitleFor, endBadge, runBadgeCommand, startBadge } from './badge'
 import { mascotXAt, settle } from './behavior'
 import type { QuipEvent } from './events'
-import { activeQuip, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from './events'
+import { activeQuip, dropStaleBug, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from './events'
+import { checksOf } from './checks'
 import type { CareEvent } from './care'
 import { FRESH_CARE, activeReaction, applyCare, careAt, feelingOf, parseCare } from './care'
 import { MAX_VISIBLE_WORKERS, XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinished, pruneWorkers, rejoinWorker, workerCallEnded, workerCallStarted, workerEdited, workerFinished } from './crew'
@@ -262,6 +263,7 @@ const loadSaved = async ($: EngineInterface): Promise<void> => {
   // The file tree is on unless it was switched off.
   await update($, isTreeOn, () => savedTreeOn !== false)
   // Session-only state starts empty, also when a session restarts in the same process.
+  await update($, bug, (): Bug | null => NO_BUG)
   await update($, turn, (): Turn | null => NO_TURN)
   await update($, journal, (): Journal => EMPTY_JOURNAL)
   await update($, ledger, (): TurnLedger => FRESH_LEDGER)
@@ -664,7 +666,7 @@ const finishGadget = async (
       : current,
   )
   if (outcome === 'failed') await releaseBug($, command, end)
-  if (outcome === 'passed') await fightBug($, end)
+  if (outcome === 'passed') await fightBug($, command, end)
   await scoreCommand($, command, outcome)
 }
 
@@ -681,25 +683,27 @@ const celebrateGreenTests = async ($: EngineInterface): Promise<void> => {
   await say($, 'tests', '')
 }
 
-/** A failed command lets a bug loose, unless one already is. */
+/** A failed command lets a bug loose, unless one already is or the command only looked at something. */
 const releaseBug = async ($: EngineInterface, command: string, now: number): Promise<void> => {
+  const checks = checksOf(command)
+  if (checks.length === 0 || gadgetForCommand(command) === 'magnifier') return
   let hasSpawned = false
   await update($, bug, current => {
-    const next = spawnBug(current, safeDetail(command, 20), now)
+    const next = spawnBug(current, { command: safeDetail(command, 20), checks }, now)
     hasSpawned = next !== current
     return next
   })
   if (hasSpawned) await say($, 'bug', '')
 }
 
-/** A passing command squashes a live bug: burst, XP and a badge. */
-const fightBug = async ($: EngineInterface, now: number): Promise<void> => {
+/** A passing re-run of what failed squashes the bug: burst, XP and a badge. */
+const fightBug = async ($: EngineInterface, command: string, now: number): Promise<void> => {
   // Decided inside the update, so two passing commands at once squash (and pay for) one bug.
   let hasSquashed = false
   await update($, bug, current => {
-    if (!isBugAlive(current)) return current
-    hasSquashed = true
-    return squashBug(current, now)
+    const next = squashBug(current, command, now)
+    hasSquashed = next !== current
+    return next
   })
   if (!hasSquashed) return
   await note($, { kind: 'fix' })
@@ -741,6 +745,7 @@ const beginTurn = async ($: EngineInterface, turnId: string): Promise<void> => {
   const now = await $.clock.now()
   // A late or replayed start of a turn already seen (even one already handed back) changes nothing.
   await update($, turn, (current): Turn | null => (current?.turnId === turnId ? current : startTurn(turnId, now)))
+  await update($, bug, current => dropStaleBug(current, now))
   // A new prompt: last turn's live file is no longer live.
   await update($, treeFocus, (): TreeFocus | null => NO_FOCUS)
   await update($, activity, (current): MascotActivity =>

@@ -35,8 +35,11 @@ export type Care = { mood: number; energy: number; updatedAt: number }
 /** A short animation the person triggered from the pane. */
 export type Reaction = { kind: 'pet' | 'feed' | 'dance'; at: number }
 
-/** A bug monster born from a failed command; `squashedAt` is set once a later command succeeds. */
-export type Bug = { command: string; spawnedAt: number; squashedAt?: number }
+/**
+ * A bug monster born from a failed command. `checks` is what the command ran (`npm test`), and
+ * `squashedAt` is set once a later command runs all of it and passes.
+ */
+export type Bug = { command: string; checks: readonly string[]; spawnedAt: number; squashedAt?: number }
 
 /** A line in Mochi's speech bubble, shown for a few seconds from `at`. */
 export type Quip = { text: string; at: number }

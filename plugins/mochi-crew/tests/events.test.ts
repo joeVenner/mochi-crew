@@ -1,27 +1,39 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { ACHIEVEMENTS, achievementList, newlyUnlocked, parseUnlocked } from '../hooks/achievements'
-import { QUIP_MS, SQUASH_MS, activeQuip, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from '../hooks/events'
+import { checksOf, provesFixed } from '../hooks/checks'
+import { BUG_STALE_MS, QUIP_MS, SQUASH_MS, activeQuip, dropStaleBug, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from '../hooks/events'
+
+const failed = (command: string) => ({ command, checks: checksOf(command) })
 
 describe('bugs', () => {
   test('a failure spawns one bug; more failures keep the same bug', async () => {
-    const first = spawnBug(null, 'npm test', 10)
-    expect(first).toEqual({ command: 'npm test', spawnedAt: 10 })
-    expect(spawnBug(first, 'make', 20)).toBe(first)
+    const first = spawnBug(null, failed('npm test'), 10)
+    expect(first).toEqual({ command: 'npm test', checks: ['npm test'], spawnedAt: 10 })
+    expect(spawnBug(first, failed('make'), 20)).toBe(first)
   })
 
-  test('a success squashes a live bug once; a new failure brings a new one', async () => {
-    const live = spawnBug(null, 'npm test', 10)
-    const squashed = squashBug(live, 50)
+  test('a passing re-run squashes a live bug once; a new failure brings a new one', async () => {
+    const live = spawnBug(null, failed('npm test'), 10)
+    expect(squashBug(live, 'ls -la', 40)).toBe(live)
+    const squashed = squashBug(live, 'npm test', 50)
     expect(squashed?.squashedAt).toBe(50)
     expect(isBugAlive(squashed)).toBe(false)
-    expect(squashBug(squashed, 60)).toBe(squashed)
-    expect(squashBug(null, 60)).toBeNull()
-    expect(spawnBug(squashed, 'make', 70)).toEqual({ command: 'make', spawnedAt: 70 })
+    expect(squashBug(squashed, 'npm test', 60)).toBe(squashed)
+    expect(squashBug(null, 'npm test', 60)).toBeNull()
+    expect(spawnBug(squashed, failed('make'), 70)).toEqual({ command: 'make', checks: ['make'], spawnedAt: 70 })
+  })
+
+  test('a bug nobody came back to leaves unpaid once stale', async () => {
+    const live = spawnBug(null, failed('python3 once.py'), 0)
+    expect(dropStaleBug(live, BUG_STALE_MS - 1)).toBe(live)
+    expect(dropStaleBug(live, BUG_STALE_MS)).toBeNull()
+    const squashed = squashBug(live, 'python3 once.py', 5)
+    expect(dropStaleBug(squashed, BUG_STALE_MS)).toBe(squashed)
   })
 
   test('the squash burst shows briefly, then the bug is gone', async () => {
-    const squashed = { command: 'x', spawnedAt: 0, squashedAt: 100 }
+    const squashed = { command: 'x', checks: ['x'], spawnedAt: 0, squashedAt: 100 }
     expect(visibleBug(squashed, 100 + SQUASH_MS - 1)).toBe(squashed)
     expect(visibleBug(squashed, 100 + SQUASH_MS)).toBeNull()
   })
@@ -83,5 +95,36 @@ describe('copy', () => {
     }
     expect(quipFor('tutor-done', '3/5', 0, 0).text).toBe('3/5 right. Nice work.')
     expect(quipFor('tutor-done', '3/5', 1, 0).text).toBe('Round done: 3/5.')
+  })
+})
+
+describe('proof of a fix', () => {
+  const isFix = (failedCommand: string, passed: string) => provesFixed(checksOf(failedCommand), passed)
+
+  test('only a passing run of the same thing counts', async () => {
+    expect(isFix('npm test', 'npm test')).toBe(true)
+    expect(isFix('npm test', 'npm run test -- --verbose')).toBe(true)
+    expect(isFix('cd api && CI=1 npx vitest run a.test.ts', 'vitest')).toBe(true)
+    expect(isFix('python3 -m pytest -q', 'pytest')).toBe(true)
+    expect(isFix('./gradlew build', '../gradlew build')).toBe(true)
+    expect(isFix('npm test', 'ls')).toBe(false)
+    expect(isFix('npm test', 'npm run lint')).toBe(false)
+    expect(isFix('git push', 'git status')).toBe(false)
+  })
+
+  test('a line that failed at one of several checks needs them all to pass', async () => {
+    expect(isFix('npm run lint && npm test', 'npm test')).toBe(false)
+    expect(isFix('npm run lint && npm test', 'npm run lint && npm test')).toBe(true)
+  })
+
+  test('an exit code that hides the result proves nothing', async () => {
+    for (const passed of ['npm test || true', 'npm test | tail -5', 'npm test; echo done', 'echo "npm test"']) {
+      expect(isFix('npm test', passed)).toBe(false)
+    }
+  })
+
+  test('setup commands alone leave nothing to prove', async () => {
+    expect(checksOf('cd missing')).toEqual([])
+    expect(isFix('cd missing', 'cd missing')).toBe(false)
   })
 })

@@ -35,7 +35,7 @@ const LEADING_ENV = /^([A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/
 const NOT_A_RUN = /(?:^|\s)(?:--collect-only|--co|--no-run|--help|-h|--listTests|--list|-list|--version|-V|--dry-run)(?=[\s=]|$)/
 
 /** One shell command of a line, cleaned of a leading `(` and env assignments. */
-const commandPart = (part: string): string =>
+export const commandPart = (part: string): string =>
   part.trim().replace(/^\(+\s*/, '').replace(LEADING_ENV, '').replace(/\s+/g, ' ')
 
 /**
