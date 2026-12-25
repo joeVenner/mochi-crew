@@ -29,11 +29,18 @@ const checkOf = (part: string): string | undefined => {
 export const checksOf = (command: string): readonly string[] =>
   [...new Set(splitShellLine(command).parts.flatMap(part => checkOf(part) ?? []))]
 
+// Output sent nowhere or to another stream writes no file.
+const HARMLESS_REDIRECT = /\d?>&\d|(?:\d|&)?>\s*\/dev\/null/g
+
+/** Whether a lone `&` may send part of the line to the background, where its exit code is lost. */
+const mayRunInBackground = (command: string): boolean => command.replace(HARMLESS_REDIRECT, '').replace(/&&/g, '').includes('&')
+
 /**
  * What a passing exit of this shell line proves passed. Only a command with nothing but `&&`
  * after it counts, as for test runs: `npm test | tail` and `npm test; echo done` exit 0 anyway.
  */
 const provenChecks = (command: string): readonly string[] => {
+  if (mayRunInBackground(command)) return []
   const { parts, separators } = splitShellLine(command)
   return parts.flatMap((part, index) =>
     separators.slice(index).every(separator => separator === '&&') ? checkOf(part) ?? [] : [])
@@ -49,10 +56,11 @@ export const provesFixed = (failedChecks: readonly string[], passedCommand: stri
   return failedChecks.every(check => proven.includes(check))
 }
 
-// Output sent nowhere or to another stream writes no file.
-const HARMLESS_REDIRECT = /\d?>&\d|(?:\d|&)?>\s*\/dev\/null/g
 // `find` can delete, or run anything on what it finds.
 const FIND_ACTION = /\s-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/
+
+// Flags that make a reading command write a file or run a program: `git diff --output=x`, `rg --pre x`, `tree -o x`.
+const WRITING_FLAG = /\s--(?:output|pre|ext-diff|textconv)\b|\btree\b.*\s-o/
 
 /**
  * Whether a shell line can only look: every command in it reads, and nothing is written, run or
@@ -60,6 +68,6 @@ const FIND_ACTION = /\s-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/
  */
 export const isLookOnly = (command: string): boolean => {
   const line = command.replace(HARMLESS_REDIRECT, '')
-  if (/[>`]|\$\(|<\(/.test(line) || FIND_ACTION.test(line)) return false
+  if (/[>`]|\$\(|<\(/.test(line) || FIND_ACTION.test(line) || WRITING_FLAG.test(line) || mayRunInBackground(line)) return false
   return splitShellLine(line).parts.map(commandPart).every(part => part === '' || part === 'cd' || part.startsWith('cd ') || LOOKING_COMMANDS.test(part))
 }

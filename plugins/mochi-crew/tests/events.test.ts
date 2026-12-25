@@ -118,7 +118,7 @@ describe('proof of a fix', () => {
   })
 
   test('an exit code that hides the result proves nothing', async () => {
-    for (const passed of ['npm test || true', 'npm test | tail -5', 'npm test; echo done', 'echo "npm test"']) {
+    for (const passed of ['npm test || true', 'npm test | tail -5', 'npm test; echo done', 'npm test &', 'echo "npm test"']) {
       expect(isFix('npm test', passed)).toBe(false)
     }
   })
