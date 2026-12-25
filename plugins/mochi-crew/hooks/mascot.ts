@@ -4,7 +4,7 @@ import { HOME_X, idleRoutine } from './behavior'
 /** The last path segment, so a long absolute path fits a narrow pane. */
 export const fileName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
-export const LOOKING_COMMANDS = /^(rg|grep|egrep|find|fd|ls|tree|cat|head|tail|less|wc|stat|file|which|git\s+(log|diff|status|show|blame|grep))\b/
+export const LOOKING_COMMANDS = /^(rg|grep|egrep|find|fd|ls|tree|cat|head|tail|less|wc|stat|file|which|git\s+(log|diff|status|show|blame|grep))(?=[\s;|&<>)]|$)/
 
 /** Read-only shell commands get the magnifier; anything that changes things gets the hammer. */
 export const gadgetForCommand = (command: string): Gadget =>

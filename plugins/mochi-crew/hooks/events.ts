@@ -9,9 +9,14 @@ export const QUIP_MS = 5000
 /** A bug whose command nobody ran again for this long leaves when the next turn starts. */
 export const BUG_STALE_MS = 10 * 60_000
 
-/** A failed command spawns a bug, unless one is already on the loose. `command` is made safe to show. */
-export const spawnBug = (bug: Bug | null, failed: Pick<Bug, 'command' | 'checks'>, now: number): Bug =>
-  bug !== null && bug.squashedAt === undefined ? bug : { ...failed, spawnedAt: now }
+/**
+ * A failed command spawns a bug, unless one is already on the loose; failing at the same thing
+ * again keeps that one fresh. `command` is made safe to show.
+ */
+export const spawnBug = (bug: Bug | null, failed: Pick<Bug, 'command' | 'checks'>, now: number): Bug => {
+  if (bug === null || bug.squashedAt !== undefined) return { ...failed, spawnedAt: now }
+  return bug.checks.some(check => failed.checks.includes(check)) ? { ...bug, lastFailedAt: now } : bug
+}
 
 /** A command that passes squashes a live bug it proves fixed; anything else returns the same bug. */
 export const squashBug = (bug: Bug | null, passedCommand: string, now: number): Bug | null =>
@@ -19,7 +24,7 @@ export const squashBug = (bug: Bug | null, passedCommand: string, now: number): 
 
 /** Lets a live bug go once it is stale: the failure was a one-off, so nothing is claimed or paid. */
 export const dropStaleBug = (bug: Bug | null, now: number): Bug | null =>
-  bug !== null && bug.squashedAt === undefined && now - bug.spawnedAt >= BUG_STALE_MS ? null : bug
+  bug !== null && bug.squashedAt === undefined && now - (bug.lastFailedAt ?? bug.spawnedAt) >= BUG_STALE_MS ? null : bug
 
 /** The bug still worth drawing at `now`: alive, or mid-squash. */
 export const visibleBug = (bug: Bug | null, now: number): Bug | null =>

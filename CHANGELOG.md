@@ -28,7 +28,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 - Any passing command squashed a bug, so `ls` after a failed `npm test` counted as a fix, with XP. A
   bug now goes only when the command that failed runs again and passes. Failed searches and listings
-  no longer spawn one, and one nobody returns to leaves unpaid after 10 minutes.
+  no longer spawn one, and one whose command nobody runs again for 10 minutes leaves unpaid.
 
 ## [1.9.0] - 2026-10-27
 

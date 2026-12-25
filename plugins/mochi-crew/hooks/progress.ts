@@ -34,6 +34,9 @@ const LEADING_ENV = /^([A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/
 // Flags that list, describe or build tests without running them.
 const NOT_A_RUN = /(?:^|\s)(?:--collect-only|--co|--no-run|--help|-h|--listTests|--list|-list|--version|-V|--dry-run)(?=[\s=]|$)/
 
+/** Whether one command only asks a tool about itself, or lists what it would do. */
+export const isInfoOnly = (part: string): boolean => NOT_A_RUN.test(part)
+
 /** One shell command of a line, cleaned of a leading `(` and env assignments. */
 export const commandPart = (part: string): string =>
   part.trim().replace(/^\(+\s*/, '').replace(LEADING_ENV, '').replace(/\s+/g, ' ')
@@ -43,8 +46,8 @@ export const commandPart = (part: string): string =>
  * a runner at the start of one of its commands (`npm test`, `cd api && cargo test`,
  * `CI=1 pytest -q`), not one that merely names it (`cat pytest.ini`, `echo "npm test"`),
  * not in a list-only mode (`pytest --collect-only`, `cargo test --no-run`), and with only
- * `&&` after it — `npm test || true`, `npm test; echo done` and `npm test | tee log`
- * exit 0 whatever the tests did.
+ * `&&` after it — `npm test || true`, `npm test; echo done`, `npm test | tee log` and
+ * `npm test &` exit 0 whatever the tests did.
  *
  * Quoted and escaped separators do not split the line (see splitShellLine).
  */
@@ -52,7 +55,7 @@ export const isTestCommand = (command: string): boolean => {
   const { parts, separators } = splitShellLine(command)
   return parts.some((raw, index) => {
     const part = commandPart(raw)
-    return TEST_RUNNER.test(part) && !NOT_A_RUN.test(part) && separators.slice(index).every(separator => separator === '&&')
+    return TEST_RUNNER.test(part) && !isInfoOnly(part) && separators.slice(index).every(separator => separator === '&&')
   })
 }
 
@@ -60,7 +63,7 @@ export const isTestCommand = (command: string): boolean => {
 export type ShellLine = { parts: readonly string[]; separators: readonly string[] }
 
 /**
- * Splits a shell line on `&&`, `||`, `;`, `|` and newlines that are not quoted or escaped,
+ * Splits a shell line on `&&`, `||`, `;`, `|`, a lone `&` and newlines that are not quoted or escaped,
  * so `echo "a; npm test"` stays one command and `jest -t "a && b"` stays whole. Unclosed
  * quotes run to the end of the line, as the shell would read them.
  */
@@ -88,7 +91,9 @@ export const splitShellLine = (line: string): ShellLine => {
       continue
     }
     const pair = line.slice(i, i + 2)
-    const separator = pair === '&&' || pair === '||' ? pair : char === ';' || char === '|' || char === '\n' ? char : undefined
+    // The `&` of a redirect (`2>&1`, `&> log`) sends nothing to the background.
+    const isRedirect = char === '&' && (pair === '&>' || /[<>]$/.test(current))
+    const separator = pair === '&&' || pair === '||' ? pair : !isRedirect && ';|&\n'.includes(char) ? char : undefined
     if (separator === undefined) {
       current += char
       continue
@@ -96,7 +101,8 @@ export const splitShellLine = (line: string): ShellLine => {
     parts.push(current)
     separators.push(separator)
     current = ''
-    i += separator.length - 1
+    // `|&` is a pipe that carries errors too.
+    i += pair === '|&' ? 1 : separator.length - 1
   }
   parts.push(current)
   return { parts, separators }

@@ -28,6 +28,11 @@ describe('bugs', () => {
     const live = spawnBug(null, failed('python3 once.py'), 0)
     expect(dropStaleBug(live, BUG_STALE_MS - 1)).toBe(live)
     expect(dropStaleBug(live, BUG_STALE_MS)).toBeNull()
+    // Failing again at the same thing keeps it; failing at another thing does not.
+    const retried = spawnBug(live, failed('python3 once.py'), BUG_STALE_MS - 1)
+    expect(retried.spawnedAt).toBe(0)
+    expect(dropStaleBug(retried, BUG_STALE_MS)).toBe(retried)
+    expect(dropStaleBug(spawnBug(live, failed('make'), BUG_STALE_MS - 1), BUG_STALE_MS)).toBeNull()
     const squashed = squashBug(live, 'python3 once.py', 5)
     expect(dropStaleBug(squashed, BUG_STALE_MS)).toBe(squashed)
   })
