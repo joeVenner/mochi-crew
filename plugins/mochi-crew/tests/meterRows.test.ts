@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Measure } from '../types'
 import { BAR_GLYPH, barWidthFor } from '../hooks/hud'
 import { EMPTY_CACHE } from '../hooks/meter'
-import { meterRows, meterSummary } from '../hooks/meterRows'
+import { meterRows } from '../hooks/meterRows'
 import type { MeterRow, MeterView } from '../hooks/meterRows'
 
 const textOf = (row: MeterRow | undefined): string => row?.cells.map(cell => cell.text).join('') ?? ''
@@ -26,7 +26,6 @@ const BAR = 10
 describe('meter rows', () => {
   test('nothing before the first measurement', async () => {
     expect(meterRows(view({ measure: null }), BAR)).toEqual([])
-    expect(meterSummary(view({ measure: null }))).toBe(null)
   })
 
   test('an API key session: model, context, cache and cost, four rows', async () => {
@@ -99,15 +98,5 @@ describe('meter rows', () => {
         expect(core.length <= Math.max(columns - 2, 8 + 5 + width)).toBe(true)
       }
     }
-  })
-})
-
-describe('meter summary (compact pane)', () => {
-  test('context, cache and the fullest window or the estimate', async () => {
-    expect(meterSummary(view())).toBe('ctx 62% · cache 91% · $4.12 est')
-    const limits = [{ kind: 'five_hour', percentUsed: 34 }, { kind: 'seven_day', percentUsed: 12 }]
-    expect(meterSummary(view({ provider: 'subscription', measure: measure({ limits }) }))).toBe('ctx 62% · cache 91% · 5h 34%')
-    expect(meterSummary(view({ measure: measure({ tokens: undefined, percent: undefined }), cache: EMPTY_CACHE, provider: 'anthropic' }))).toBe('ctx –')
-    expect(meterSummary(view({ cache: { turns: 3, read: 0, write: 0, uncached: 9, output: 0 } }))).toContain('cache off')
   })
 })

@@ -106,7 +106,7 @@ describe('animation', () => {
 
     const desktop = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: PANE_PROPS })
     expect(await desktop.find({ type: 'Raster' })).toBeUndefined()
-    expect(await desktop.find({ type: 'Text', text: 'level' })).toBeDefined()
+    expect(await desktop.find({ type: 'Text', text: 'idle · looking around' })).toBeDefined()
     await desktop.unmount()
   })
 
@@ -365,7 +365,7 @@ describe('turn boundaries', () => {
 })
 
 describe('compact hud', () => {
-  test('a short pane folds workers into one line and drops the journal line', async ($, on) => {
+  test('a short pane still fits the small scene, the crew, the mission and the controls', async ($, on) => {
     mock.clock(on)
     on('agent.spawn', () => ({ model: 'haiku', agentId: 'c1' }))
     on('agent.list', () => ({ value: [{ id: 'c1', type: 'Explore', description: 'scan', status: 'running' as AgentStatus }] }))
@@ -385,14 +385,11 @@ describe('compact hud', () => {
     })
     await $.turn.complete({ answer: 'ok', durationMs: 2000, isAborted: false, turnId: 'tc', reason: 'answer' })
 
-    await statusShows(ui, 'EXP')
-    expect(await ui.find({ type: 'Text', text: 'Explorer' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: 'log ' })).toBeUndefined()
-    // What matters at a glance stays: whose turn it is, level, mission, controls.
+    await statusShows(ui, 'Explorer')
+    // What matters at a glance stays: whose turn it is, the mission, the small scene, the tabs.
     await statusShows(ui, 'Your turn')
-    await statusShows(ui, 'level')
-    await statusShows(ui, 'mood')
     await statusShows(ui, 'next')
+    expect((await ui.find({ type: 'Raster' }))?.props.rows).toBe(10)
     expect(await ui.find({ type: 'Button' })).toBeDefined()
     await ui.unmount()
   })
@@ -577,9 +574,9 @@ describe('hud fit', () => {
     on('agent.list', () => ({
       value: [1, 2, 3].map(n => ({ id: `fit${n}`, type: 'Explore', description: 'scan', status: 'running' as AgentStatus })),
     }))
-    // Scene (16 rows) + the 10 fixed HUD rows + the files line + the hire quip's bubble + one worker row.
+    // The small scene (10 rows), status, tabs, rule and controls (5) leave three rows for the tab.
     const ui = await $.ui.mount({
-      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 29 } },
+      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 18 } },
     })
     const spawn = (n: number) => $.agent.spawn({
       tool_use_id: `toolu_test_fit${n}`,
@@ -596,7 +593,7 @@ describe('hud fit', () => {
     await statusShows(ui, 'Explorer')
     await spawn(2)
     await spawn(3)
-    // Three would overflow (plus the hire quip): folded into one crew row.
+    // Three would overflow: folded into one crew row.
     await statusShows(ui, 'EXP EXP EXP')
     expect(await ui.find({ type: 'Text', text: 'Explorer' })).toBeUndefined()
     await ui.unmount()
@@ -776,6 +773,7 @@ describe('pane buttons', () => {
     })
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
 
+    await ui.press({ key: 'tab-mochi' })
     await ui.press({ key: 'pet' })
 
     expect(toasts.some(text => text.includes('Mochi liked that'))).toBe(true)
@@ -784,16 +782,58 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
-  test('the button row keeps its order and hotkeys, tutor last on q', async ($, on) => {
+  test('tabs answer to 1-4; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
     mock.clock(on)
-    const row = ['pet', 'feed', 'dance', 'outfit', 'place', 'sound', 'files', 'tutor']
+    mock.store(on)
+    const expected = {
+      now: [], stats: [], files: ['files:t'],
+      mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
+    } as const
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: PANE_PROPS })
-      const buttons = await ui.findAll({ type: 'Button' })
-      const drawn = buttons.filter(button => row.includes(button.key ?? '')).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
-      expect(drawn).toEqual(['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s', 'files:t', 'tutor:q'])
+      for (const [tab, own] of Object.entries(expected)) {
+        await ui.press({ key: `tab-${tab}` })
+        const drawn = (await ui.findAll({ type: 'Button' })).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
+        expect(drawn).toEqual([
+          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+        ])
+      }
       await ui.unmount()
     }
+  })
+
+  test('v steps the scene from sized to small to hidden, and the choice is saved', async ($, on) => {
+    mock.clock(on)
+    const saved = new Map<string, unknown>()
+    on('store.set', ($, e) => {
+      saved.set(e.key, e.value)
+      return { value: undefined }
+    })
+    on('store.get', ($, e) => ({ value: saved.get(e.key) }))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    const sceneRows = async () => (await ui.find({ type: 'Raster' }))?.props.rows
+    expect(await sceneRows()).toBe(14)
+    await ui.press({ key: 'scene' })
+    expect(await sceneRows()).toBe(10)
+    await ui.press({ key: 'scene' })
+    expect(await sceneRows()).toBeUndefined()
+    expect(saved.get('scene')).toBe('off')
+    await ui.press({ key: 'scene' })
+    expect(await sceneRows()).toBe(14)
+    await ui.unmount()
+  })
+
+  test('with the scene hidden, a finished edit still fades from the status line', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    on('tool.call', { tool: 'Edit' }, () => ({ result: {} as never, text: 'edited' }))
+    await $.command.run(mascotCommand('scene off'))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' })
+    await statusShows(ui, 'done · a.ts')
+    await clock.advance(6000)
+    await statusShows(ui, 'idle · ')
+    await ui.unmount()
   })
 
   test('Outfit cycles to the next outfit', async ($, on) => {
@@ -801,6 +841,7 @@ describe('pane buttons', () => {
     mock.store(on)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
 
+    await ui.press({ key: 'tab-mochi' })
     await ui.press({ key: 'outfit' })
     const listed = await $.command.run(mascotCommand('outfits'))
 
@@ -823,6 +864,9 @@ describe('bug battle', () => {
     await statusShows(ui, 'fighting a bug · npm test')
 
     isFailing = false
+    // An unrelated success proves nothing about the failure.
+    await $.tool.call({ tool: 'Bash', command: 'npm run lint' })
+    await statusShows(ui, 'fighting a bug · npm test')
     await $.tool.call({ tool: 'Bash', command: 'npm test' })
     expect(await ui.find({ type: 'Text', text: 'fighting a bug' })).toBeUndefined()
     const list = await $.command.run(mascotCommand('achievements'))

@@ -97,6 +97,9 @@ const project = (on: On, realPaths: Readonly<Record<string, string>> = {}, root 
   return disk
 }
 
+/** The tree has a tab of its own; showing it reads git. */
+const openFilesTab = (ui: { press: (q: { key: string }) => Promise<unknown> }) => ui.press({ key: 'tab-files' })
+
 const shows = async (ui: Finder, text: string) => expect(await ui.find({ type: 'Text', text })).toBeDefined()
 
 describe('file tree pane', () => {
@@ -105,6 +108,7 @@ describe('file tree pane', () => {
     mock.store(on)
     const disk = project(on)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
 
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
 
@@ -127,6 +131,7 @@ describe('file tree pane', () => {
     mock.store(on)
     project(on)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
     const isShown = async (text: string) => (await ui.find({ type: 'Text', text })) !== undefined
 
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
@@ -153,6 +158,7 @@ describe('file tree pane', () => {
       files: { 'C:\\VSCode\\bin\\code.cmd': shim },
     })
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
 
     await $.tool.call({ tool: 'Edit', file_path: 'C:\\repo\\hooks\\README.md', old_string: 'a', new_string: 'b' })
 
@@ -182,6 +188,7 @@ describe('file tree pane', () => {
       files: { 'C:\\repo\\node_modules\\.bin\\code.cmd': shim },
     })
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
 
     await $.tool.call({ tool: 'Edit', file_path: 'C:\\repo\\hooks\\README.md', old_string: 'a', new_string: 'b' })
     await shows(ui, 'README.md')
@@ -197,6 +204,7 @@ describe('file tree pane', () => {
     mock.store(on)
     const disk = project(on, { '/repo/hooks/README.md': '/etc/passwd' })
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
 
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
     await shows(ui, 'README.md')
@@ -212,6 +220,7 @@ describe('file tree pane', () => {
     mock.store(on)
     const disk = project(on)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
     await shows(ui, 'M:1')
 
@@ -223,7 +232,7 @@ describe('file tree pane', () => {
     await ui.unmount()
   })
 
-  test('a short pane folds the tree into one line naming the turn\'s file', async ($, on) => {
+  test('the Now tab names the turn\'s file in one line, without the tree', async ($, on) => {
     mock.clock(on)
     mock.store(on)
     project(on)
@@ -258,6 +267,7 @@ describe('file tree pane', () => {
     mock.store(on)
     const disk = project(on, {}, '/repo', { hasWorktree: true })
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
 
     await $.tool.call({ tool: 'Edit', file_path: `${AGENT_WORKTREE}/src/app.ts`, old_string: 'a', new_string: 'b' })
 
@@ -290,6 +300,7 @@ describe('file tree pane', () => {
     on('store.get', ($, e) => ({ value: saved.get(e.key) }))
     project(on)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps() })
+    await openFilesTab(ui)
     await shows(ui, 'files')
 
     const off = await $.command.run(mochiCommand('files off'))

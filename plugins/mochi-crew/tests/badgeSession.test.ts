@@ -103,6 +103,7 @@ const PANE_PROPS = { title: 'Mochi', isFocused: false, bodyColumns: 40, placemen
 const pressPlace = async ($: $, machine: Host): Promise<string[]> => {
   const before = machine.toasts.length
   const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', component: 'Pane', requestId: 'mochi-crew', props: PANE_PROPS })
+  await ui.press({ key: 'tab-mochi' })
   await ui.press({ key: 'place' })
   await ui.unmount()
   return machine.toasts.slice(before)

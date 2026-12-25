@@ -1,3 +1,4 @@
+import { LOOKING_COMMANDS } from './mascot'
 import { commandPart, splitShellLine } from './progress'
 
 /** Commands that only set the scene for the real one: their exit says nothing worth tracking. */
@@ -46,4 +47,19 @@ export const provesFixed = (failedChecks: readonly string[], passedCommand: stri
   if (failedChecks.length === 0) return false
   const proven = provenChecks(passedCommand)
   return failedChecks.every(check => proven.includes(check))
+}
+
+// Output sent nowhere or to another stream writes no file.
+const HARMLESS_REDIRECT = /\d?>&\d|(?:\d|&)?>\s*\/dev\/null/g
+// `find` can delete, or run anything on what it finds.
+const FIND_ACTION = /\s-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)\b/
+
+/**
+ * Whether a shell line can only look: every command in it reads, and nothing is written, run or
+ * substituted. When unsure it says no, which only costs a refresh.
+ */
+export const isLookOnly = (command: string): boolean => {
+  const line = command.replace(HARMLESS_REDIRECT, '')
+  if (/[>`]|\$\(|<\(/.test(line) || FIND_ACTION.test(line)) return false
+  return splitShellLine(line).parts.map(commandPart).every(part => part === '' || part === 'cd' || part.startsWith('cd ') || LOOKING_COMMANDS.test(part))
 }

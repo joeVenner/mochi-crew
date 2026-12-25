@@ -1,7 +1,7 @@
 import type { Bug, Gadget, MascotActivity, OutfitName, Reaction, Turn, Worker } from '../types'
 import type { IdleRoutine } from './behavior'
-import { MASCOT_WIDTH, HOME_X, mascotXAt, idleMoment, isMascotWalking } from './behavior'
-import type { Canvas, Palette, Sprite } from './canvas'
+import { MASCOT_WIDTH, HOME_X, mascotXAt, idleMoment, idleRoutine, isMascotWalking } from './behavior'
+import type { Canvas, Palette, PixelBand, Sprite } from './canvas'
 import type { Feeling } from './care'
 import { createCanvas, encodeCanvas, fillColor, plotColor, stampSprite } from './canvas'
 import { MAX_VISIBLE_WORKERS, workerX } from './crew'
@@ -86,7 +86,7 @@ type ArmPose = 'out' | 'up'
 // Characters stand with their feet on the second floor row, so they read as in front of the wall.
 const FEET_Y = GROUND_Y + 1
 /** Workers stand in a front row, lower on the floor and drawn over Mochi, so a crowded room reads as depth. */
-const WORKER_FEET_Y = SCENE_HEIGHT - 2
+const WORKER_FEET_Y = SCENE_HEIGHT - 3
 const MASCOT_TOP = FEET_Y - (MASCOT_HEIGHT - 1)
 const PAPER_OFFSET = 5
 const PAPER_TOP = MASCOT_TOP - 9
@@ -541,8 +541,27 @@ export const sceneFor = ({ activity, tick, workers, now, outfit, width, hour, fe
   return canvas
 }
 
-/** Terminal rows the scene takes. */
-export const SCENE_ROWS = SCENE_HEIGHT / 2
+/** How much of the scene the pane draws: `full`, or `mini` with the wall above Mochi cut off. */
+export type SceneSize = 'full' | 'mini'
+
+// The scene's first and last two pixel rows are bare wall and floor (at most the tip of a rising z), so no size draws them.
+const SCENE_BANDS: Readonly<Record<SceneSize, PixelBand>> = {
+  full: { top: 2, bottom: SCENE_HEIGHT - 2 },
+  mini: { top: 10, bottom: SCENE_HEIGHT - 2 },
+}
+
+const rowsOf = ({ top, bottom }: PixelBand): number => (bottom - top) / 2
+
+/** Terminal rows each scene size takes. */
+export const SCENE_ROWS: Readonly<Record<SceneSize, number>> = { full: rowsOf(SCENE_BANDS.full), mini: rowsOf(SCENE_BANDS.mini) }
 
 /** The Raster cells for one frame. */
-export const cellsFor = (input: SceneInput): string => encodeCanvas(sceneFor(input))
+export const cellsFor = (input: SceneInput, size: SceneSize = 'full'): string => encodeCanvas(sceneFor(input), SCENE_BANDS[size])
+
+/** Frames drawn while Mochi naps alone: one in this many ticks, since only breath and steam move. */
+export const NAP_FRAME_TICKS = 5
+
+/** Whether nothing but a napping Mochi is on stage, so frames can come slowly. */
+export const isNapping = ({ activity, now, workers, reaction, bug, turn }: SceneInput): boolean =>
+  activity.kind === 'idle' && workers.length === 0 && reaction === null && bug === null && !isThinking(turn) && !isHandingOff(turn, now) &&
+  idleRoutine(activity.fromX ?? HOME_X, now - activity.since) === 'sleep'

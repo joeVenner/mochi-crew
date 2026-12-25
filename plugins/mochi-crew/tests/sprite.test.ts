@@ -32,7 +32,7 @@ const count = (pixels: Int32Array, color: number) => pixels.filter(p => p === co
 describe('scene', () => {
   test('every pose at every width encodes to a full Raster', async () => {
     for (const width of [MIN_SCENE_WIDTH, 52, MAX_SCENE_WIDTH]) {
-      const expectedLength = Math.ceil((width * SCENE_ROWS * 12) / 3) * 4
+      const expectedLength = Math.ceil((width * SCENE_ROWS.full * 12) / 3) * 4
       for (const activity of ACTIVITIES) {
         for (let tick = 0; tick < 24; tick += 1) {
           const input = { activity, tick, workers: [], now: 0, outfit: 'classic', width, hour: tick, feeling: 'okay', reaction: null, bug: null, turn: null } as const
@@ -233,7 +233,8 @@ describe('clear floor scene', () => {
     for (let t = 0; t < SLEEP_MS; t += 700) {
       const pixels = scene({ kind: 'idle', since: 0 }, 1, { now: t, width: 64 })
       // The plant's leaves stay up on the shelf, far above the floor band Mochi walks in.
-      for (let y = 14; y < 32; y += 1) for (let x = 0; x < 64; x += 1) expect(pixels[y * 64 + x] === LEAF).toBe(false)
+      // One check per frame over the whole band: one per pixel took longer than the test may run.
+      expect(pixels.subarray(14 * 64, 32 * 64).includes(LEAF)).toBe(false)
     }
   })
 })

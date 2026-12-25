@@ -2,58 +2,6 @@ import type { Worker } from '../types'
 import { MAX_VISIBLE_WORKERS } from './crew'
 import { ROLE_INFO, roleFor } from './roles'
 
-/** Rows the full HUD always shows: status, 2 rules, level, mood, energy, streak, next, log, keys. */
-export const FULL_HUD_ROWS = 10
-
-/** The HUD rows that come and go. */
-export type HudExtras = {
-  /** A quip in the speech bubble. */
-  hasBubble: boolean
-  /** The "Your turn · took 42s" line. */
-  hasTurnLine: boolean
-  /** Workers on stage. */
-  workerCount: number
-  /** Session meter rows showing (none before its first measurement), its rule not included. */
-  meterRows: number
-  /** The file tree's line: its header, or the one folded `files` line. */
-  hasTreeLine?: boolean
-}
-
-const NO_EXTRAS: HudExtras = { hasBubble: false, hasTurnLine: false, workerCount: 0, meterRows: 0 }
-
-/** Rows the full HUD needs right now: the fixed rows plus whatever optional rows are showing. */
-export const fullHudRows = ({ hasBubble, hasTurnLine, workerCount, meterRows, hasTreeLine = false }: HudExtras): number =>
-  FULL_HUD_ROWS +
-  Number(hasTreeLine) +
-  Number(hasBubble) +
-  Number(hasTurnLine) +
-  Math.min(workerCount, MAX_VISIBLE_WORKERS) +
-  Number(workerCount > MAX_VISIBLE_WORKERS) +
-  // The meter's rows, plus the rule above them.
-  (meterRows > 0 ? meterRows + 1 : 0)
-
-/** How much of the HUD fits the pane. */
-export type HudPlan = {
-  /** A short pane: secondary lines go, and workers fold into one summary line. */
-  isCompact: boolean
-}
-
-/**
- * Plans the HUD for a pane showing `bodyRows` rows under a scene of `sceneRows`, counting
- * the optional rows showing now, so the controls never scroll out of view.
- */
-export const hudPlan = (bodyRows: number, sceneRows: number, extras: HudExtras = NO_EXTRAS): HudPlan => ({
-  isCompact: bodyRows < sceneRows + fullHudRows(extras),
-})
-
-/**
- * Rows left for the file tree's entries under the full HUD (which already holds the tree's
- * header line), less the rule above the tree. The entries only take what is left over; the
- * one line the tree always keeps counts in the HUD, so the controls never scroll away.
- */
-export const treeBudget = (bodyRows: number, sceneRows: number, extras: HudExtras): number =>
-  Math.max(0, bodyRows - sceneRows - fullHudRows({ ...extras, hasTreeLine: true }) - 1)
-
 /**
  * Bars are drawn with a heavy line glyph, not background-colored cells: a background fills
  * the whole line height, so bars on consecutive rows merged into one block.
