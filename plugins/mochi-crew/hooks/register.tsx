@@ -2902,7 +2902,7 @@ export const register: Register = (on, options) => {
       const rows = sessionTreeRows({ snapshot, focus, touched: touchedFiles, toggles: await read($, treeToggles), worktreeToggles: await read($, treeWorktreeToggles) })
       const shown = windowRows(rows, anchorOf(rows, touchedFiles, focus), budget - 1)
       // The ticker drives the pulse, and it rests without a scene: the mark then stays lit.
-      isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
+      if (isTerminal) isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
       return (
         <Box flexDirection="column" alignItems="flex-start">
           <Text wrap="truncate-end">
@@ -2921,7 +2921,7 @@ export const register: Register = (on, options) => {
       const parts = rowParts(row, inner)
       const workerColor = row.workerId === undefined ? undefined : hatOf(row.workerId).text
       const isActive = row.tone === 'active'
-      const isPulseLit = !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
+      const isPulseLit = scene === null || !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
       const glyphColor = isActive ? (isPulseLit ? ACCENT : TRACK) : workerColor
       const nameColor = isActive ? ACCENT : workerColor
       const isDim = row.tone === 'dim'
@@ -2968,7 +2968,7 @@ export const register: Register = (on, options) => {
 
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
     const readStatsView = async () =>
-      ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history) })
+      ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history), totals: await read($, journal) })
     const readMochiView = async () => {
       const wellbeing = careAt(await read($, care), now)
       return {
@@ -2986,14 +2986,14 @@ export const register: Register = (on, options) => {
             bug: liveBug,
             crew: onStage,
             meter: await readMeterView($, isWorking),
-            filesLine: treeLine(focus, await read($, treeTouched)),
+            filesLine: isTreeShown ? treeLine(focus, await read($, treeTouched)) : null,
             isFileLive: focus !== null,
             missionLine: missionLine(done, diary),
             missionCount: missionCount(done),
             journalLine: journalLine(diary),
           }
-          // Beside the scene the pane stays short, so the conversation keeps its rows.
-          if (beside !== null) return nowRows(view, columns, budget).map(hudRow)
+          // Above the prompt every row comes out of the conversation, so the pane stays short there.
+          if (e.props.placement === 'inline' || e.props.placement === 'widget') return nowRows(view, columns, budget).map(hudRow)
           const help = isTerminal && !e.props.isFocused ? 'ctrl+x then tab, then the key shown' : null
           return overviewRows({ now: view, stats: await readStatsView(), mochi: await readMochiView(), help }, columns, budget).map(hudRow)
         }
@@ -3006,7 +3006,7 @@ export const register: Register = (on, options) => {
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.
-    isTreePulsing = false
+    if (isTerminal) isTreePulsing = false
     const body = await drawTab()
 
     // One status line. A bug still wins over a quiz; with no quiz, whose turn it is comes first
@@ -3044,7 +3044,8 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    sceneSize = scene
+    // The ticker paints the terminal's scene; another surface showing the session must not stop it.
+    if (isTerminal) sceneSize = scene
     if (scene === null) {
       // No ticker runs without a scene, so time-based text gets a slow beat of its own.
       hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => {

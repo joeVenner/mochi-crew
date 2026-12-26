@@ -192,7 +192,7 @@ Claude's first reply.
 | `model   opus 5.5  plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
 | `context  62% ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
 | `cache   91%  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
-| `5h  34  ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
+| `5h  34% ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
 | `cost    $4.12 est` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate |
 
 A toast appears once when context reaches 80% or 90%, when a plan or spend window reaches 80% or

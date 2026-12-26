@@ -28,7 +28,7 @@ const meter = (over: Partial<MeterView> = {}): MeterView => ({
 })
 const sample = (edits: number): TurnSample => ({ outcome: 'answer', durationMs: 1000, edits })
 const stats = (over: Partial<StatsView> = {}): StatsView => ({
-  meter: meter(), contextTrail: [10, 40, 90], history: [sample(2), sample(0)], ...over,
+  meter: meter(), contextTrail: [10, 40, 90], history: [sample(2), sample(0)], totals: { turns: 2, edits: 2, shipped: 1, workingMs: 2000 }, ...over,
 })
 const now = (over: Partial<NowView> = {}): NowView => ({
   bug: { command: 'npm test', checks: ['npm test'], spawnedAt: 0 },
@@ -230,6 +230,15 @@ describe('overviewRows', () => {
       if (keys.includes('mochi-title')) expect(keys).toContain('badges')
       if (keys.includes('turns-title')) expect(keys).toContain('results')
       expect(keys.filter(key => !keysOf(whole).includes(key) && key !== 'crew')).toEqual([])
+    }
+  })
+
+  test('a taller pane only ever adds parts, and the trend evicts none', async () => {
+    const titles = (contextTrail: readonly number[], budget: number) =>
+      keysOf(overviewRows({ ...view, stats: stats({ contextTrail }) }, 60, budget)).filter(key => key.endsWith('-title'))
+    for (let budget = 1; budget < 60; budget += 1) {
+      expect(titles([10, 40], budget + 1).slice(0, titles([10, 40], budget).length)).toEqual(titles([10, 40], budget))
+      expect(titles([10, 40], budget)).toEqual(titles([10], budget))
     }
   })
 

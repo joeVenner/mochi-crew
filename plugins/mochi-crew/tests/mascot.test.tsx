@@ -836,6 +836,41 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
+  test('the overview stays out of a pane above the prompt, narrow or with the scene hidden', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const mount = (placement: 'inline' | 'dock', bodyColumns: number) =>
+      $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, placement, bodyColumns, scroll: { offset: 0, bodyRows: 60 } } })
+    const hasOverview = async (ui: { find: (q: { type: string; text: string }) => Promise<unknown> }) => (await ui.find({ type: 'Text', text: 'grows as work gets done' })) !== undefined
+    const docked = await mount('dock', 60)
+    expect(await hasOverview(docked)).toBe(true)
+    await docked.unmount()
+    const narrow = await mount('inline', 78)
+    expect(await hasOverview(narrow)).toBe(false)
+    await narrow.unmount()
+    await $.command.run(mascotCommand('scene off'))
+    const hidden = await mount('inline', 200)
+    expect(await hasOverview(hidden)).toBe(false)
+    await hidden.unmount()
+  })
+
+  test('drawing the session on another surface does not stop the terminal animation', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    let paints = 0
+    on('ui.blit', () => {
+      paints += 1
+      return { value: {} }
+    })
+    const terminal = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    const desktop = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: PANE_PROPS })
+    const before = paints
+    await clock.advance(2000)
+    expect(paints).toBeGreaterThan(before)
+    await desktop.unmount()
+    await terminal.unmount()
+  })
+
   test('with the scene hidden, a finished edit still fades from the status line', async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)
