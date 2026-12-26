@@ -68,6 +68,8 @@ describe('what a failed line leaves to prove', () => {
       ['npm --prefix web test', 'npm --prefix api test'], ['yarn workspace web test', 'yarn workspace web lint'],
       ['pytest tests/a.py', 'pytest tests/b.py'], ['npm install foo', 'npm install bar'], ['cd a && npm test', 'cd b && npm test'],
       ['npm test --workspace=web', 'npm test --workspace=api'], ['npm test', 'npm test a.test.ts'],
+      ['pytest', 'pytest -q a.py'], ['pytest -k one', 'pytest -k two'], ['ruff check', 'ruff format'], ['cd /a && npm test', 'cd /b && npm test'],
+      ['npm run build@web', 'npm run build'], ['npm run test@unit', 'npm test'], ['git push', 'git push --help 2>&1'],
       ['curl -f http://a.test', 'curl -f http://b.test'], ['python3 a.py', 'python3 b.py'], ['node -e "x()"', 'node -e "y()"'],
       ['for f in a; do node $f; done', 'for f in b; do node $f; done'], ['python3 - <<EOF\nx\nEOF', 'python3 - <<EOF\ny\nEOF'],
     ] as const
@@ -77,7 +79,11 @@ describe('what a failed line leaves to prove', () => {
   test('the same target, everything, or a reworded message is a fix', async () => {
     const pairs = [
       ['pytest tests/a.py', 'pytest tests/a.py -q'], ['pytest tests/a.py', 'pytest'], ['vitest', 'npx vitest run'],
-      ['cd web && npm test', 'npm test'], ['git commit -m "one"', 'git commit -m "two"'],
+      ['cd web && npm test', 'npm test'], ['git commit -am "one"', 'git commit -am "two"'],
+      ['gh pr create -t a -b b', 'gh pr create -t c -b d'], ['git push', 'git push -u origin feature/x'], ['eslint src/a.ts', 'eslint .'],
+      ['ruff check a.py', 'ruff check'], ['tsc', 'tsc -p .'], ['go test ./a', 'go test ./...'], ['pytest', 'pytest -n 4'],
+      ['npm test', 'npm test -- --reporter verbose'], ['npm test', 'npm test # again'], ['cd web && npm test', 'cd "./web/" && npm test'],
+      ['cd web && npm test', 'cd /repo/web && npm test'], ['npm run build@web', 'npm run build@web'],
       ['npm test', 'npm test\n'], ['npm test;', 'npm test'], ['npm test', '\nnpm run lint\nnpm test\n\n'],
     ] as const
     expect(pairs.filter(([failed, passed]) => !isFix(failed, passed))).toEqual([])
@@ -86,7 +92,7 @@ describe('what a failed line leaves to prove', () => {
 
   test('a host given with -h is not a call for help', async () => {
     for (const line of ['psql -h db -f m.sql', 'redis-cli -h db ping', 'helm install x --version 1.2']) expect(checksOf(line)).toHaveLength(1)
-    for (const line of ['docker run --help', 'psql --version', 'git push --dry-run origin']) expect(checksOf(line)).toEqual([])
+    for (const line of ['docker run --help', 'psql --version', 'docker --version 2>/dev/null', 'git push --dry-run origin']) expect(checksOf(line)).toEqual([])
   })
 
   test('asking for a version, help or a list does not prove a run', async () => {

@@ -443,9 +443,12 @@ const step = async ($: EngineInterface): Promise<void> => {
   }
   paintedCells = ''
   blitRefusals += 1
-  // A run of refusals means the pane is closed or not on a terminal. Keep ticking while
-  // workers are on stage so they can still leave; otherwise stop until the next draw restarts it.
-  if (blitRefusals >= MAX_BLIT_REFUSALS && crew.length === 0) stopTicker()
+  // A run of refusals means the terminal's pane is closed: there is no scene until it draws again,
+  // and the next steps run only while something is fading or a worker is leaving.
+  if (blitRefusals < MAX_BLIT_REFUSALS) return
+  blitRefusals = 0
+  sceneSize = null
+  isTreePulsing = false
 }
 
 /** Scores a finished edit off the tool call's path; its failures are logged, never surfaced. */

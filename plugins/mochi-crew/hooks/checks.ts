@@ -7,11 +7,11 @@ const SETUP_COMMANDS: ReadonlySet<string> = new Set([
 ])
 /** Checkers with no subcommand to tell apart: `npx vitest run a.test.ts` is vitest on one file. */
 const CHECKERS: ReadonlySet<string> = new Set([
-  'tsc', 'vitest', 'jest', 'pytest', 'eslint', 'prettier', 'biome', 'oxlint', 'ruff', 'mypy', 'pyright', 'rspec', 'phpunit', 'ctest',
+  'tsc', 'vitest', 'jest', 'pytest', 'eslint', 'prettier', 'oxlint', 'mypy', 'pyright', 'rspec', 'phpunit', 'ctest',
 ])
 /** Tools whose next words say what they do, and how many of them it takes: `git push`, `gh pr create`. */
 const SUBCOMMAND_DEPTH: ReadonlyMap<string, number> = new Map([
-  ...['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'go', 'git', 'make', 'terraform', 'mvn', 'gradle', 'gradlew', 'dotnet', 'mix'].map(tool => [tool, 1] as const),
+  ...['npm', 'pnpm', 'yarn', 'bun', 'cargo', 'go', 'git', 'make', 'terraform', 'mvn', 'gradle', 'gradlew', 'dotnet', 'mix', 'ruff', 'biome'].map(tool => [tool, 1] as const),
   ...['gh', 'claude', 'docker', 'kubectl'].map(tool => [tool, 2] as const),
 ])
 /** Options before the subcommand that take a value; it says where the tool acts, so it is kept. */
@@ -38,31 +38,51 @@ const fingerprint = (text: string): string => {
   return (hash >>> 0).toString(36)
 }
 
-/** Options whose value only describes the work, so a reworded retry is still a retry. */
-const WORDING_OPTIONS: ReadonlySet<string> = new Set(['-m', '--message', '--title', '--body'])
+/** Tools whose arguments say where or how, not how much: `git push -u origin x` is still the push that failed. */
+const UNTARGETED_TOOLS: ReadonlySet<string> = new Set(['git', 'gh'])
+/** Options that narrow a run to what their value names; the value of any other option is no target. */
+const NARROWING_OPTIONS: ReadonlySet<string> = new Set([...VALUE_OPTIONS, '-k', '-t', '--grep', '--testNamePattern', '--package'])
+const EVERYTHING: ReadonlySet<string> = new Set(['.', './', './...'])
+const PATH_LIKE = /[/\\]|\.[A-Za-z]\w*$/
 
+// The parts of a check are joined with a tab, which no word of a cleaned command holds.
 /** `name` for one exact set of arguments: only the same ones match. */
-const exactly = (name: string, args: string): string => `${name}#${fingerprint(args)}`
+const exactly = (name: string, args: string): string => `${name}\t#${fingerprint(args)}`
 
-/** What a known tool was pointed at (files, packages, a filter), without the flags that don't narrow it. */
+/** What a known tool was pointed at (files, packages, a filter): nothing means everything. */
 const targetsOf = (args: readonly string[]): readonly string[] =>
   args.filter((word, index) => {
-    if (WORDING_OPTIONS.has(args[index - 1] ?? '')) return false
-    return word.startsWith('-') ? VALUE_OPTIONS.has(word.split('=')[0] ?? '') && word.includes('=') : word !== 'run'
+    if (word === 'run' || EVERYTHING.has(word)) return false
+    if (word.startsWith('-')) return word.includes('=') && NARROWING_OPTIONS.has(word.split('=')[0] ?? '')
+    const previous = args[index - 1] ?? ''
+    // `-n 4` is a count to pytest, a namespace to kubectl: a number names nothing.
+    if (previous.startsWith('-') && /^\d+$/.test(word)) return false
+    // After an option a word may be its value (`-n 4`) or a target (`-q a.py`): a path is a target.
+    return !previous.startsWith('-') || previous.includes('=') || previous === '--' || NARROWING_OPTIONS.has(previous) || PATH_LIKE.test(word)
   })
 
 const aimed = (name: string, targets: readonly string[]): string => (targets.length === 0 ? name : exactly(name, targets.join(' ')))
 
+/** A command without what surrounds it: redirects, closing parentheses, launchers. */
+const bareCommand = (part: string): string =>
+  commandPart(part).replace(REDIRECT, '').replace(CLOSING_PARENS, '').replace(LAUNCHER, '').replace(PYTHON_MODULE, '')
+
+/** A command's words, up to a trailing comment. */
+const wordsOf = (command: string): readonly string[] => {
+  const words = command.match(WORD) ?? []
+  const comment = words.findIndex(word => word.startsWith('#'))
+  return comment < 0 ? words : words.slice(0, comment)
+}
+
 /**
  * What one command of a shell line checks: `npm test`, `tsc`, with a fingerprint of what it was
- * pointed at (`pytest#1x2y`). Any command not known here only matches itself.
+ * pointed at. Any command not known here only matches itself.
  */
 const checkOf = (part: string): string | undefined => {
-  const command = commandPart(part).replace(REDIRECT, '').replace(CLOSING_PARENS, '').replace(LAUNCHER, '').replace(PYTHON_MODULE, '')
-  const [path = '', ...args] = command.match(WORD) ?? []
+  const [path = '', ...args] = wordsOf(bareCommand(part))
   const program = path.split('/').pop() ?? ''
   if (program === '' || SETUP_COMMANDS.has(program)) return undefined
-  if (CHECKERS.has(program)) return aimed(program, args.filter(word => word !== 'run' && !word.startsWith('-')))
+  if (CHECKERS.has(program)) return aimed(program, targetsOf(args))
   const depth = SUBCOMMAND_DEPTH.get(program)
   if (depth === undefined) return exactly(program, args.join(' '))
 
@@ -80,15 +100,22 @@ const checkOf = (part: string): string | undefined => {
     else verbs.push(word)
   }
   const place = settings.length === 0 ? '' : `~${fingerprint(settings.join(' '))}`
-  return aimed([program, ...verbs].join(' ') + place, targetsOf(args.slice(used)))
+  return aimed([program, ...verbs].join(' ') + place, UNTARGETED_TOOLS.has(program) ? [] : targetsOf(args.slice(used)))
 }
 
 /** Whether a command only asks about a tool. `-h` is a host to many tools, so there it counts only at the end. */
 const isQuestion = (part: string): boolean => {
-  const command = commandPart(part)
-  const program = command.replace(LAUNCHER, '').replace(PYTHON_MODULE, '').split(' ')[0]?.split('/').pop() ?? ''
+  const command = wordsOf(bareCommand(part)).join(' ')
+  const program = command.split(' ')[0]?.split('/').pop() ?? ''
   if (CHECKERS.has(program) || isTestRunner(command)) return isInfoOnly(command)
   return /\s(?:--help|--version|-h|-V)$|\s--dry-run(?=[\s=]|$)/.test(command)
+}
+
+/** A folder as `cd` names it, spelled one way; undefined when the text alone doesn't say which it is. */
+const folderName = (spelled: string): string | undefined => {
+  const plain = spelled.replace(/["']/g, '').replace(/^(?:\.\/)+/, '')
+  const name = plain.length > 1 && plain.endsWith('/') ? plain.slice(0, -1) : plain
+  return name === '' || /^[~-]|\$|^\.\.?(?:\/|$)/.test(name) ? undefined : name
 }
 
 /** One command of a line that decides its exit code, and the folder the line moved to first. */
@@ -105,7 +132,7 @@ const decisiveParts = (command: string): readonly DecisivePart[] => {
   let folder: string | undefined
   const placed = parts.map((part): DecisivePart => {
     const moved = /^cd (.+)$/.exec(commandPart(part).replace(CLOSING_PARENS, ''))
-    if (moved !== null) folder = moved[1]
+    if (moved !== null) folder = folderName(moved[1] ?? '')
     return { part, folder }
   })
   return placed.filter(({ part }, index) => index > lastBreak && separators[index] !== '|' && !isQuestion(part))
@@ -115,24 +142,24 @@ const checksIn = (command: string, parts: readonly DecisivePart[]): readonly str
   if (COMPOUND.test(command)) return [exactly('script', command.trim())]
   return [...new Set(parts.flatMap(({ part, folder }) => {
     const check = checkOf(part)
-    return check === undefined ? [] : [folder === undefined ? check : `${check}@${fingerprint(folder)}`]
+    return check === undefined ? [] : [folder === undefined ? check : `${check}\t@${folder.startsWith('/') ? '/' : ''}${fingerprint(folder)}`]
   }))]
 }
 
 const partsOfCheck = (check: string): { name: string; target: string | undefined; folder: string | undefined } => {
-  const [rest = '', folder] = check.split(/@(?=\w+$)/)
-  const [name = '', target] = rest.split(/#(?=\w+$)/)
-  return { name, target, folder }
+  const [name = '', ...rest] = check.split('\t')
+  return { name, target: rest.find(part => part.startsWith('#')), folder: rest.find(part => part.startsWith('@')) }
 }
 
 /**
  * Whether `ran` covers `failed`: the same thing on the same target, or on everything (`pytest`
- * after `pytest a.py`). A line that names no folder runs wherever the shell already is.
+ * after `pytest a.py`). Folders count only when both lines name one in the same way: with none, the
+ * shell may already be there, and `web` may be `/repo/web`.
  */
 const covers = (ran: string, failed: string): boolean => {
   const [a, b] = [partsOfCheck(ran), partsOfCheck(failed)]
   return a.name === b.name && (a.target === undefined || a.target === b.target) &&
-    (a.folder === undefined || b.folder === undefined || a.folder === b.folder)
+    (a.folder === undefined || b.folder === undefined || a.folder === b.folder || a.folder.startsWith('@/') !== b.folder.startsWith('@/'))
 }
 
 /** Everything a failed shell line may have failed at, each once; a search that found nothing is no failure. */

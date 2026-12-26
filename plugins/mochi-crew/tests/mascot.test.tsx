@@ -871,6 +871,22 @@ describe('pane buttons', () => {
     await terminal.unmount()
   })
 
+  test('once the terminal pane is gone, another surface still sees a finished edit fade', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    on('tool.call', { tool: 'Edit' }, () => ({ result: {} as never, text: 'edited' }))
+    on('ui.blit', () => ({ deny: 'no such pane' }))
+    const terminal = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    await terminal.unmount()
+    const desktop = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: PANE_PROPS })
+    await clock.advance(4000)
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' })
+    await statusShows(desktop, 'done')
+    await clock.advance(7000)
+    await statusShows(desktop, 'idle')
+    await desktop.unmount()
+  })
+
   test('with the scene hidden, a finished edit still fades from the status line', async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)
