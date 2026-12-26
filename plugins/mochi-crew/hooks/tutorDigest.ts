@@ -146,18 +146,32 @@ const redactDiffLine = (line: string, maxLine: number): string => {
 }
 
 // A diff's hunk can start inside a private key, with no BEGIN line to find the block by. So a line
-// that is nothing but a key line's length of base64 (64, or 76 in some tools) is masked, and so is a shorter one right before an END.
-const KEY_LINE = /^[+\- ]?[\s"'`]*(?:[A-Za-z0-9+/]{60,80}={0,2})(?:\\[rn])*[\s"'`+,;\\]*$/
-const KEY_TAIL = /^[+\- ]?[\s"'`]*(?:[A-Za-z0-9+/]{4,80}={0,2})(?:\\[rn])*[\s"'`+,;\\]*$/
+// that is nothing but a key line's length of base64 (64, or 76 in some tools) is masked, and so are
+// the shorter ones leading up to an END.
+const BASE64_LINE = /^[+\- ]?[\s"'`]*([A-Za-z0-9+/]{4,80})={0,2}(?:\\[rn])*[\s"'`+,;\\]*$/
+const KEY_LINE_MIN = 60
 const KEY_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/
 
+/** Whether base64 this long reads as key material: a ruler of slashes, a hex checksum or a path lacks the mix. */
+const isKeyText = (text: string): boolean => text.length >= KEY_LINE_MIN && /[a-z]/.test(text) && /[A-Z]/.test(text) && /\d/.test(text)
+
 /** The lines with what is left of a cut private key masked; none is dropped, so a hunk still parses. */
-const maskKeyLines = (lines: readonly string[]): readonly string[] =>
-  lines.map((line, index) => {
-    if (line.length > REDACT_LIMIT) return line
-    const isKey = KEY_LINE.test(line) || (KEY_END.test(lines[index + 1] ?? '') && KEY_TAIL.test(line))
-    return isKey ? `${/^[+\- ]/.test(line) ? line.slice(0, 1) : ''}${MASK}` : line
-  })
+const maskKeyLines = (lines: readonly string[]): readonly string[] => {
+  const masked = [...lines]
+  let isBeforeEnd = false
+  // Upwards from each END, so a tail that was replaced is caught on both its `-` and `+` line.
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index] ?? ''
+    if (KEY_END.test(line)) {
+      isBeforeEnd = true
+      continue
+    }
+    const text = line.length > REDACT_LIMIT ? undefined : BASE64_LINE.exec(line)?.[1]
+    isBeforeEnd = isBeforeEnd && text !== undefined
+    if (text !== undefined && (isBeforeEnd || isKeyText(text))) masked[index] = `${/^[+\- ]/.test(line) ? line.slice(0, 1) : ''}${MASK}`
+  }
+  return masked
+}
 
 /** Text for `<Code>`, which draws tabs itself: they stay, every other control character is replaced. */
 const safeCode = (line: string): string => line.split('\t').map(safeText).join('\t')
@@ -187,13 +201,9 @@ const maskLines = (text: string, maxChars: number, maskLine: (line: string) => s
 export const maskForModel = (text: string, maxChars: number, maxLine: number = MAX_LINE): string =>
   maskLines(text, maxChars, line => redactLine(line, maxLine))
 
-/** maskForModel for a diff body: each line's marker is kept apart from the text redacted. */
-export const maskDiffForModel = (text: string, maxChars: number, maxLine: number = MAX_LINE): string =>
-  maskLines(text, maxChars, line => redactDiffLine(line, maxLine))
-
-/** maskDiffForModel for a diff that is only drawn, by `<Code>`: the same masking, but tabs stay tabs. */
-export const maskDiffForScreen = (text: string, maxChars: number): string =>
-  maskLines(text, maxChars, line => redactDiffLine(line, MAX_LINE), safeCode)
+/** maskForModel for a diff body: each line's marker is kept apart from the text redacted, and tabs stay tabs, for `<Code>` and quotes. */
+export const maskDiff = (text: string, maxChars: number, maxLine: number = MAX_LINE): string =>
+  maskLines(text, maxChars, line => redactDiffLine(line, maxLine), safeCode)
 
 const DIFF_FLAGS: readonly string[] = ['--no-color', '--no-ext-diff', '--no-textconv']
 
@@ -589,7 +599,7 @@ const diffPart = (sources: DigestSources, budget: number): DiffPart => {
     if (room < title.length + 1 + CUT_MARK.length) break
     const body = byPath.get(path) ?? ''
     const isBinary = body !== '' && !body.startsWith('@@')
-    const masked = isBinary || body === '' ? '' : maskDiffForModel(body, MAX_DIFF_MASKED)
+    const masked = isBinary || body === '' ? '' : maskDiff(body, MAX_DIFF_MASKED)
     const capped = capHunks(masked, Math.min(MAX_DIFF_FILE, room) - title.length - 1)
     const entry = isBinary ? `${title} (binary)`
       : body === '' ? `${title} (mode or rename only)`
@@ -618,7 +628,7 @@ export const codeExcerpts = (diff: string, paths: readonly string[]): Readonly<R
   const kept = new Map<string, string>()
   for (const { path, body } of splitDiffByFile(diff)) {
     if (!allowed.has(path) || isSecretPath(path) || kept.has(path) || !body.startsWith('@@')) continue
-    kept.set(path, maskDiffForScreen(body, MAX_CODE_MASKED))
+    kept.set(path, maskDiff(body, MAX_CODE_MASKED))
   }
   // fromEntries defines own keys, so a file named `__proto__` is one more entry, not a prototype.
   return Object.fromEntries(kept)

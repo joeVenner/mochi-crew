@@ -39,7 +39,7 @@ import { FRESH_LEDGER, XP_PER_GREEN_TESTS, beginLedger, isTestCommand, noteEdit,
 import { completeTurn, isThinking, isTurnTrouble, keepTurnAlive, startTurn, touchTurn, turnLabel } from './turn'
 import { MIN_SCENE_WIDTH, sceneWidthFor } from './world'
 import type { Digest, TranscriptRow } from './tutorDigest'
-import { buildDigest, capGitOutput, codeExcerpts, diffArgs, isReadableNewFile, isSecretPath, logArgs, lsFilesArgs, maskDiffForScreen, MAX_CODE_MASKED, nameStatusArgs, numstatArgs, orderDiffFiles, planDiff, toTranscriptRows, type DiffPlan } from './tutorDigest'
+import { buildDigest, capGitOutput, codeExcerpts, diffArgs, isReadableNewFile, isSecretPath, logArgs, lsFilesArgs, maskDiff, MAX_CODE_MASKED, nameStatusArgs, numstatArgs, orderDiffFiles, planDiff, toTranscriptRows, type DiffPlan } from './tutorDigest'
 import type { CodeLookup } from './tutorCode'
 import { NO_CODE, excerptLookup, ownExcerpt, parseHunks } from './tutorCode'
 import { countDiffLines, diffHeading, diffNotice, diffPages, newFileDiff, newFilesArgs, nextFile, pageOf, turnedLine, type DiffPage } from './diffView'
@@ -2535,7 +2535,7 @@ const readFileDiff = async ($: EngineInterface, root: string, file: string, isNe
     if (text === undefined) return { source: '', isCut: false, problem: 'unreadable' }
     // A NUL means a binary, as git itself decides.
     const whole = text.includes('\0') ? '' : newFileDiff(text)
-    return shown(maskDiffForScreen(whole, MAX_CODE_MASKED), whole)
+    return shown(maskDiff(whole, MAX_CODE_MASKED), whole)
   }
   const diff = await tutorGit($, root, diffArgs([file]))
   if (diff === undefined) return { source: '', isCut: false, problem: 'git' }
@@ -2552,6 +2552,7 @@ const readDiff = async ($: EngineInterface, wanted: string | null): Promise<Omit
   const others = ownTouched(touched).filter(path => !plan.paths.includes(path))
   // Git's diff leaves out files it doesn't know yet, and those are often the ones just written.
   const listed = others.length === 0 ? undefined : await tutorGit($, root, newFilesArgs(others))
+  if (others.length > 0 && listed === undefined) return undefined
   const untracked = others.filter(path => listed?.split('\0').includes(path))
   const added = untracked.filter(path => !isSecretPath(path))
   const files = orderDiffFiles([...plan.paths, ...added], touched, linesAdded)

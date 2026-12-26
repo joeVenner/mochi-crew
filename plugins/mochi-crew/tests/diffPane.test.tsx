@@ -15,6 +15,7 @@ type Repo = {
   extraStatus: string
   links: string[]
   isGitDown: boolean
+  isListingDown: boolean
   /** Holds the next `git diff` of a file until released. */
   gate?: Promise<void>
   diffed: string[]
@@ -24,7 +25,7 @@ type Repo = {
 const DUMMY_KEY = 'sk-test-1234567890abcdefghijklmnop'
 
 const repo = (on: On): Repo => {
-  const state: Repo = { changed: {}, untracked: {}, extraStatus: '', links: [], isGitDown: false, diffed: [], reads: [] }
+  const state: Repo = { changed: {}, untracked: {}, extraStatus: '', links: [], isGitDown: false, isListingDown: false, diffed: [], reads: [] }
   on('session.root', () => ({ value: '/repo' }))
   on('env.get', () => ({ value: undefined }))
   on('fs.list', () => ({ value: [] }))
@@ -41,6 +42,7 @@ const repo = (on: On): Repo => {
     const named = argv.filter(arg => arg.startsWith(':(literal)')).map(arg => arg.slice(':(literal)'.length))
     if (state.isGitDown && argv.includes('diff')) throw new Error('timed out')
     if (argv.includes('rev-parse')) return ok('\n')
+    if (state.isListingDown && argv.includes('ls-files')) throw new Error('timed out')
     if (argv.includes('ls-files')) return ok(named.filter(path => path in state.untracked).map(path => `${path}\0`).join(''))
     if (argv.includes('--name-status')) return ok(Object.keys(state.changed).map(path => `M\0${path}\0`).join('') + state.extraStatus)
     if (argv.includes('-U2')) {
@@ -205,6 +207,23 @@ describe('the diff in the files tab', () => {
     await ui.press({ key: 'diff' })
     await ui.press({ key: 'diff' })
     expect(await ui.find({ type: 'Text', text: 'Git could not read the changes' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('a new file stays open when only the listing of new files fails', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const state = repo(on)
+    state.changed = { 'a.ts': change('from a') }
+    state.untracked = { 'new.ts': 'brand new\n' }
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props() })
+    await $.tool.call(edit('new.ts'))
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    expect(await codeOf(ui)).toContain('+brand new')
+    state.isListingDown = true
+    await ui.press({ key: 'tab-files' })
+    expect(await codeOf(ui)).toContain('+brand new')
     await ui.unmount()
   })
 
