@@ -1,5 +1,5 @@
 import { LOOKING_COMMANDS } from './mascot'
-import { commandPart, isInfoOnly, isTestRunner, splitShellLine, withoutTail } from './progress'
+import { commandPart, commandsOf, isInfoOnly, isTestRunner, splitShellLine } from './progress'
 
 /** Commands that only set the scene for the real one: their exit says nothing worth tracking. */
 const SETUP_COMMANDS: ReadonlySet<string> = new Set([
@@ -38,27 +38,30 @@ const fingerprint = (text: string): string => {
   return (hash >>> 0).toString(36)
 }
 
-/** Tools whose arguments say where or how, not how much: `git push -u origin x` is still the push that failed. */
-const UNTARGETED_TOOLS: ReadonlySet<string> = new Set(['git', 'gh'])
-/** Options that narrow a run to what their value names; the value of any other option is no target. */
-const NARROWING_OPTIONS: ReadonlySet<string> = new Set([...VALUE_OPTIONS, '-k', '-t', '--grep', '--testNamePattern', '--package'])
-const EVERYTHING: ReadonlySet<string> = new Set(['.', './', './...'])
-const PATH_LIKE = /[/\\]|\.[A-Za-z]\w*$/
+/** Actions whose arguments only word or address them: a retry with a new message is still the retry. */
+const UNTARGETED_ACTIONS: ReadonlySet<string> = new Set(['git push', 'git commit', 'gh pr create'])
+/** Options that change how a run goes, never what it covers. Any other option's value may narrow it. */
+const NEUTRAL_OPTIONS: ReadonlySet<string> = new Set(['-n', '-j', '--maxfail', '--reporter', '--tb', '--color', '--max-warnings'])
+/** The word for "everything here"; to Go, `.` is one package. */
+const EVERYTHING = /^\.\/?$/
+const GO_EVERYTHING = './...'
 
 // The parts of a check are joined with a tab, which no word of a cleaned command holds.
 /** `name` for one exact set of arguments: only the same ones match. */
 const exactly = (name: string, args: string): string => `${name}\t#${fingerprint(args)}`
 
-/** What a known tool was pointed at (files, packages, a filter): nothing means everything. */
-const targetsOf = (args: readonly string[]): readonly string[] =>
+/**
+ * What a known tool was pointed at; nothing means everything. When unsure a word counts: a missed
+ * fix only leaves the bug to go stale, while a false one pays for work not done.
+ */
+const targetsOf = (program: string, args: readonly string[]): readonly string[] =>
   args.filter((word, index) => {
-    if (word === 'run' || EVERYTHING.has(word)) return false
-    if (word.startsWith('-')) return word.includes('=') && NARROWING_OPTIONS.has(word.split('=')[0] ?? '')
+    if (word === 'run' || (program === 'go' ? word === GO_EVERYTHING : EVERYTHING.test(word))) return false
+    const [option = ''] = word.split('=')
+    if (word.startsWith('-')) return word.includes('=') && !NEUTRAL_OPTIONS.has(option)
     const previous = args[index - 1] ?? ''
-    // `-n 4` is a count to pytest, a namespace to kubectl: a number names nothing.
-    if (previous.startsWith('-') && /^\d+$/.test(word)) return false
-    // After an option a word may be its value (`-n 4`) or a target (`-q a.py`): a path is a target.
-    return !previous.startsWith('-') || previous.includes('=') || previous === '--' || NARROWING_OPTIONS.has(previous) || PATH_LIKE.test(word)
+    // `-n 4` is a count to pytest, but `-n staging` a namespace to kubectl.
+    return !NEUTRAL_OPTIONS.has(previous) || (previous === '-n' && !/^(?:\d+|auto)$/.test(word))
   })
 
 const aimed = (name: string, targets: readonly string[]): string => (targets.length === 0 ? name : exactly(name, targets.join(' ')))
@@ -67,12 +70,7 @@ const aimed = (name: string, targets: readonly string[]): string => (targets.len
 const bareCommand = (part: string): string =>
   commandPart(part).replace(REDIRECT, '').replace(CLOSING_PARENS, '').replace(LAUNCHER, '').replace(PYTHON_MODULE, '')
 
-/** A command's words, up to a trailing comment. */
-const wordsOf = (command: string): readonly string[] => {
-  const words = command.match(WORD) ?? []
-  const comment = words.findIndex(word => word.startsWith('#'))
-  return comment < 0 ? words : words.slice(0, comment)
-}
+const wordsOf = (command: string): readonly string[] => command.match(WORD) ?? []
 
 /**
  * What one command of a shell line checks: `npm test`, `tsc`, with a fingerprint of what it was
@@ -82,7 +80,7 @@ const checkOf = (part: string): string | undefined => {
   const [path = '', ...args] = wordsOf(bareCommand(part))
   const program = path.split('/').pop() ?? ''
   if (program === '' || SETUP_COMMANDS.has(program)) return undefined
-  if (CHECKERS.has(program)) return aimed(program, targetsOf(args))
+  if (CHECKERS.has(program)) return aimed(program, targetsOf(program, args))
   const depth = SUBCOMMAND_DEPTH.get(program)
   if (depth === undefined) return exactly(program, args.join(' '))
 
@@ -100,7 +98,8 @@ const checkOf = (part: string): string | undefined => {
     else verbs.push(word)
   }
   const place = settings.length === 0 ? '' : `~${fingerprint(settings.join(' '))}`
-  return aimed([program, ...verbs].join(' ') + place, UNTARGETED_TOOLS.has(program) ? [] : targetsOf(args.slice(used)))
+  const action = [program, ...verbs].join(' ')
+  return aimed(action + place, UNTARGETED_ACTIONS.has(action) ? [] : targetsOf(program, args.slice(used)))
 }
 
 /** Whether a command only asks about a tool. `-h` is a host to many tools, so there it counts only at the end. */
@@ -111,11 +110,24 @@ const isQuestion = (part: string): boolean => {
   return /\s(?:--help|--version|-h|-V)$|\s--dry-run(?=[\s=]|$)/.test(command)
 }
 
-/** A folder as `cd` names it, spelled one way; undefined when the text alone doesn't say which it is. */
-const folderName = (spelled: string): string | undefined => {
+/**
+ * The folder a `cd` names, as fingerprints: how it is spelled (absolute, relative, or depending on
+ * where the shell is), the whole, and its last segment.
+ */
+const folderMark = (spelled: string): string => {
   const plain = spelled.replace(/["']/g, '').replace(/^(?:\.\/)+/, '')
   const name = plain.length > 1 && plain.endsWith('/') ? plain.slice(0, -1) : plain
-  return name === '' || /^[~-]|\$|^\.\.?(?:\/|$)/.test(name) ? undefined : name
+  const kind = name.startsWith('/') ? 'a' : /^[~-]|\$|^\.\.(?:\/|$)/.test(name) ? 'u' : 'r'
+  return `@${kind}.${fingerprint(name)}.${fingerprint(name.split('/').pop() ?? '')}`
+}
+
+/** Whether two folders may be one: spelled the same, or in different ways with the same last segment. */
+const mayBeSameFolder = (one: string | undefined, other: string | undefined): boolean => {
+  // A line that names none runs wherever the shell already is.
+  if (one === undefined || other === undefined || one === other) return true
+  const [oneKind, , oneLast] = one.split('.')
+  const [otherKind, , otherLast] = other.split('.')
+  return oneKind !== otherKind && oneLast === otherLast
 }
 
 /** One command of a line that decides its exit code, and the folder the line moved to first. */
@@ -127,12 +139,12 @@ type DecisivePart = { readonly part: string; readonly folder: string | undefined
  * exit 0 anyway). Asking a tool for its version or help checks nothing.
  */
 const decisiveParts = (command: string): readonly DecisivePart[] => {
-  const { parts, separators } = splitShellLine(withoutTail(command))
+  const { parts, separators } = commandsOf(command)
   const lastBreak = separators.reduce((last, separator, index) => (separator === '&&' || separator === '|' ? last : index), -1)
   let folder: string | undefined
   const placed = parts.map((part): DecisivePart => {
     const moved = /^cd (.+)$/.exec(commandPart(part).replace(CLOSING_PARENS, ''))
-    if (moved !== null) folder = folderName(moved[1] ?? '')
+    if (moved !== null) folder = folderMark(moved[1] ?? '')
     return { part, folder }
   })
   return placed.filter(({ part }, index) => index > lastBreak && separators[index] !== '|' && !isQuestion(part))
@@ -142,7 +154,7 @@ const checksIn = (command: string, parts: readonly DecisivePart[]): readonly str
   if (COMPOUND.test(command)) return [exactly('script', command.trim())]
   return [...new Set(parts.flatMap(({ part, folder }) => {
     const check = checkOf(part)
-    return check === undefined ? [] : [folder === undefined ? check : `${check}\t@${folder.startsWith('/') ? '/' : ''}${fingerprint(folder)}`]
+    return check === undefined ? [] : [folder === undefined ? check : `${check}\t${folder}`]
   }))]
 }
 
@@ -153,13 +165,12 @@ const partsOfCheck = (check: string): { name: string; target: string | undefined
 
 /**
  * Whether `ran` covers `failed`: the same thing on the same target, or on everything (`pytest`
- * after `pytest a.py`). Folders count only when both lines name one in the same way: with none, the
- * shell may already be there, and `web` may be `/repo/web`.
+ * after `pytest a.py`), in what may be the same folder.
  */
 const covers = (ran: string, failed: string): boolean => {
   const [a, b] = [partsOfCheck(ran), partsOfCheck(failed)]
   return a.name === b.name && (a.target === undefined || a.target === b.target) &&
-    (a.folder === undefined || b.folder === undefined || a.folder === b.folder || a.folder.startsWith('@/') !== b.folder.startsWith('@/'))
+    mayBeSameFolder(a.folder, b.folder)
 }
 
 /** Everything a failed shell line may have failed at, each once; a search that found nothing is no failure. */

@@ -3048,7 +3048,11 @@ export const register: Register = (on, options) => {
     )
 
     // The ticker paints the terminal's scene; another surface showing the session must not stop it.
-    if (isTerminal) sceneSize = scene
+    if (isTerminal) {
+      sceneSize = scene
+      // Refusals of the pane before this draw say nothing about the new one.
+      blitRefusals = 0
+    }
     if (scene === null) {
       // No ticker runs without a scene, so time-based text gets a slow beat of its own.
       hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => {

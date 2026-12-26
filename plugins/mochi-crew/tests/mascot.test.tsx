@@ -875,7 +875,7 @@ describe('pane buttons', () => {
     const clock = mock.clock(on)
     mock.store(on)
     on('tool.call', { tool: 'Edit' }, () => ({ result: {} as never, text: 'edited' }))
-    on('ui.blit', () => ({ deny: 'no such pane' }))
+    on('ui.blit', () => ({ value: { deny: 'no such pane' } }))
     const terminal = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
     await terminal.unmount()
     const desktop = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: PANE_PROPS })
@@ -885,6 +885,40 @@ describe('pane buttons', () => {
     await clock.advance(7000)
     await statusShows(desktop, 'idle')
     await desktop.unmount()
+  })
+
+  test('a pane drawn again while an old paint is being refused keeps its animation', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    let paints = 0
+    let refusals = 0
+    let isOpen = true
+    const mount = () => $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    let reopened: Awaited<ReturnType<typeof mount>> | undefined
+    on('ui.blit', async () => {
+      if (isOpen) {
+        paints += 1
+        return { value: {} }
+      }
+      refusals += 1
+      // The sixth refusal is the one that gives the pane up.
+      if (refusals === 6) {
+        isOpen = true
+        reopened = await mount()
+      }
+      return { value: { deny: 'no such pane' } }
+    })
+    const closed = await mount()
+    // A speech bubble redraws the pane when it fades, which would hide a frozen scene.
+    await clock.advance(20_000)
+    await closed.unmount()
+    isOpen = false
+    await clock.advance(5000)
+    expect(reopened).toBeDefined()
+    const before = paints
+    await clock.advance(3000)
+    expect(paints).toBeGreaterThan(before)
+    await reopened?.unmount()
   })
 
   test('with the scene hidden, a finished edit still fades from the status line', async ($, on) => {

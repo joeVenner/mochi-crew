@@ -69,7 +69,11 @@ describe('what a failed line leaves to prove', () => {
       ['pytest tests/a.py', 'pytest tests/b.py'], ['npm install foo', 'npm install bar'], ['cd a && npm test', 'cd b && npm test'],
       ['npm test --workspace=web', 'npm test --workspace=api'], ['npm test', 'npm test a.test.ts'],
       ['pytest', 'pytest -q a.py'], ['pytest -k one', 'pytest -k two'], ['ruff check', 'ruff format'], ['cd /a && npm test', 'cd /b && npm test'],
-      ['npm run build@web', 'npm run build'], ['npm run test@unit', 'npm test'], ['git push', 'git push --help 2>&1'],
+      ['npm run build@web', 'npm run build'],
+      ['go test -run TestA', 'go test -run TestB'], ['go test ./...', 'go test -run TestB'], ['go test ./...', 'go test .'],
+      ['npm install -D foo', 'npm install -D bar'], ['eslint .', 'eslint --fix src'], ['jest', 'jest -t 404'],
+      ['gh pr checks 12', 'gh pr checks 13'], ['git merge x', 'git merge y'], ['kubectl get pods -n a', 'kubectl get pods -n b'],
+      ['cd ../api && npm test', 'cd ../web && npm test'], ['cd ~/a && npm test', 'cd ~/b && npm test'], ['cd /repo/web && npm test', 'cd api && npm test'], ['npm run test@unit', 'npm test'], ['git push', 'git push --help 2>&1'],
       ['curl -f http://a.test', 'curl -f http://b.test'], ['python3 a.py', 'python3 b.py'], ['node -e "x()"', 'node -e "y()"'],
       ['for f in a; do node $f; done', 'for f in b; do node $f; done'], ['python3 - <<EOF\nx\nEOF', 'python3 - <<EOF\ny\nEOF'],
     ] as const
@@ -82,7 +86,8 @@ describe('what a failed line leaves to prove', () => {
       ['cd web && npm test', 'npm test'], ['git commit -am "one"', 'git commit -am "two"'],
       ['gh pr create -t a -b b', 'gh pr create -t c -b d'], ['git push', 'git push -u origin feature/x'], ['eslint src/a.ts', 'eslint .'],
       ['ruff check a.py', 'ruff check'], ['tsc', 'tsc -p .'], ['go test ./a', 'go test ./...'], ['pytest', 'pytest -n 4'],
-      ['npm test', 'npm test -- --reporter verbose'], ['npm test', 'npm test # again'], ['cd web && npm test', 'cd "./web/" && npm test'],
+      ['npm test', 'npm test -- --reporter verbose'], ['npm test', 'npm test # again'],
+      ["# don't use the cache\nnpm test", 'npm test'], ['npm test', "npm test\n# that's all"], ['jest', 'jest -j 4 --tb=short'], ['cd web && npm test', 'cd "./web/" && npm test'],
       ['cd web && npm test', 'cd /repo/web && npm test'], ['npm run build@web', 'npm run build@web'],
       ['npm test', 'npm test\n'], ['npm test;', 'npm test'], ['npm test', '\nnpm run lint\nnpm test\n\n'],
     ] as const

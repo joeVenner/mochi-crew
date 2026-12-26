@@ -3,12 +3,13 @@ import { describe, expect, test } from 'claude-code/testing'
 import { EMPTY_STATS, XP_PER_EDIT, applyEdit } from '../hooks/game'
 import { FRESH_LEDGER, XP_PER_SHIPPED_TURN, beginLedger, isTestCommand, noteEdit, noteGreenTests, settleTurn, shippedBonus, splitShellLine } from '../hooks/progress'
 
-import { withoutTail } from '../hooks/progress'
+import { commandsOf } from '../hooks/progress'
 
 test('a suite that ends in a blank line still counts, one sent to the background does not', async () => {
   expect(isTestCommand('npm test\n')).toBe(true)
   expect(isTestCommand('npm test &\n')).toBe(false)
-  expect(withoutTail(' ;\n')).toBe('')
+  expect(commandsOf('a # b; "c\n\n').parts).toEqual(['a '])
+  expect(commandsOf('echo "# no" a#b').parts).toEqual(['echo "# no" a#b'])
 })
 
 describe('progress', () => {

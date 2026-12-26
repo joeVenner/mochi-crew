@@ -40,13 +40,6 @@ export const isInfoOnly = (part: string): boolean => NOT_A_RUN.test(part)
 /** Whether one command runs a known test suite. */
 export const isTestRunner = (part: string): boolean => TEST_RUNNER.test(part)
 
-/** A line without the blank lines and `;` that end it: they run nothing, so its exit is the last command's. */
-export const withoutTail = (line: string): string => {
-  let end = line.length
-  while (end > 0 && /[\s;]/.test(line[end - 1] ?? '')) end -= 1
-  return line.slice(0, end)
-}
-
 /** One shell command of a line, cleaned of a leading `(` and env assignments. */
 export const commandPart = (part: string): string =>
   part.trim().replace(/^\(+\s*/, '').replace(LEADING_ENV, '').replace(/\s+/g, ' ')
@@ -62,7 +55,7 @@ export const commandPart = (part: string): string =>
  * Quoted and escaped separators do not split the line (see splitShellLine).
  */
 export const isTestCommand = (command: string): boolean => {
-  const { parts, separators } = splitShellLine(withoutTail(command))
+  const { parts, separators } = commandsOf(command)
   return parts.some((raw, index) => {
     const part = commandPart(raw)
     return TEST_RUNNER.test(part) && !isInfoOnly(part) && separators.slice(index).every(separator => separator === '&&')
@@ -100,6 +93,12 @@ export const splitShellLine = (line: string): ShellLine => {
       current += char
       continue
     }
+    // A comment runs to the end of its line; its quotes and separators mean nothing.
+    if (char === '#' && /(?:^|\s)$/.test(current.slice(-1))) {
+      const end = line.indexOf('\n', i)
+      i = (end < 0 ? line.length : end) - 1
+      continue
+    }
     const pair = line.slice(i, i + 2)
     // The `&` of a redirect (`2>&1`, `&> log`) sends nothing to the background.
     const isRedirect = char === '&' && (pair === '&>' || /[<>]$/.test(current))
@@ -116,6 +115,14 @@ export const splitShellLine = (line: string): ShellLine => {
   }
   parts.push(current)
   return { parts, separators }
+}
+
+/** A line's commands without the blank lines, comments and `;` that end it: they run nothing, so its exit is the last command's. */
+export const commandsOf = (line: string): ShellLine => {
+  const { parts, separators } = splitShellLine(line)
+  let count = parts.length
+  while (count > 1 && (parts[count - 1] ?? '').trim() === '' && (separators[count - 2] === ';' || separators[count - 2] === '\n')) count -= 1
+  return { parts: parts.slice(0, count), separators: separators.slice(0, count - 1) }
 }
 
 /** Writes one finished edit into the turn's ledger; `isRepeat` when the file was already edited this turn. */
