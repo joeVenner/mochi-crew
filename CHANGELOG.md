@@ -13,6 +13,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   touched last, new files included. `n` goes to the next file, `j` and `k` page through it, `o` opens
   it in your editor. Secret-looking files are left out and secrets in the code masked.
 
+### Fixed
+
+- Mochi Tutor: when a change sits next to the middle or end of a private key, the key's lines are now
+  masked too, in what a digest sends and on code cards.
+- Mochi Tutor: code cards keep tabs, which showed as `?`.
+
 ## [1.11.0] - 2026-12-26
 
 ### Changed

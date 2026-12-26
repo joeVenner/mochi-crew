@@ -16,7 +16,7 @@ import {
   layoutSummary,
   logArgs,
   MAX_DIFF_PATHS,
-  maskDiffForModel,
+  maskDiffForModel, maskDiffForScreen,
   maskForModel,
   nameStatusArgs,
   numstatArgs,
@@ -526,4 +526,17 @@ describe('tutorDigest', () => {
     expect(excerpt.length <= 16_000).toBe(true)
     expect(excerpt.startsWith('@@ -0,0 +1,4000 @@')).toBe(true)
   })
+})
+
+test('what a hunk holds of a private key is masked without its BEGIN line, and the hunk still parses', async () => {
+  const body = 'QUJD'.repeat(16)
+  const tail = 'QUJDREVG='
+  const hunk = [`@@ -5,4 +5,4 @@`, ` ${body}`, `-${body}`, `+  "${body}\\n" +`, ` ${tail}`, ' -----END PRIVATE KEY-----'].join('\n')
+  for (const mask of [maskDiffForModel, maskDiffForScreen]) {
+    const masked = mask(hunk, 10_000)
+    expect(masked).not.toContain('QUJD')
+    expect(masked.split('\n').map(line => line.charAt(0))).toEqual(['@', ' ', '-', '+', ' ', ' '])
+  }
+  const plain = "+import { somethingWithAVeryLongName } from './a/path/that/is/quite/long/indeed/and/more'\n+word"
+  expect(maskDiffForModel(plain, 10_000)).toBe(plain)
 })
