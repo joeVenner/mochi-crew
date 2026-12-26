@@ -193,6 +193,23 @@ export type TreeSnapshot = {
   readonly worktrees?: readonly WorktreeSnapshot[]
 }
 
+/** The Files tab's open diff: the project's changed files, and the masked diff of the one shown. */
+export type DiffView = {
+  /** Changed files, those this session touched first, newest first. */
+  readonly files: readonly string[]
+  /** The file shown; null when nothing changed, or before the first read. */
+  readonly file: string | null
+  /** Its masked diff, '' when there is none to show (`problem` says why); null while it is read. */
+  readonly source: string | null
+  /** Why there is no text: git could not say, the file may not be read, or it holds none. */
+  readonly problem: 'git' | 'unreadable' | 'no-text' | null
+  readonly isCut: boolean
+  /** Changed files left out: secret-looking names, lockfiles and build output. */
+  readonly hiddenCount: number
+  /** The first line on screen, counted over the whole diff. */
+  readonly line: number
+}
+
 /** A linked git worktree as the tree last read it. */
 export type WorktreeSnapshot = {
   /** Its absolute path as `git worktree list` prints it: the key its touches and toggles carry. */
@@ -439,6 +456,8 @@ declare module 'claude-code' {
       treeWorktreeToggles: Readonly<Record<string, FolderToggles>>
       /** File tree: the last read of disk and git, null before one. */
       tree: TreeSnapshot | null
+      /** File tree: the diff open in its tab, null while the tree shows. */
+      diffView: DiffView | null
       /** File tree: whether the section shows under the HUD (saved across sessions). */
       isTreeOn: boolean
       /** Session badge: this session's tint, null before it is picked. */

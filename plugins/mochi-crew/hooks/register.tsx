@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookFailure, ModelCompleteRequest, ModelCompleteResult, ModelForkResult, ModelUsage, Register, RenderSurface, SessionMeasureInput, Timer, ToolCallResult, TurnCompleteInput, UiPane } from 'claude-code'
 
-import type { Bug, CacheTotals, Care, CrewStats, FlashRating, FolderToggles, Gadget, HudTab, Journal, SceneSetting, TurnSample, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
+import type { Bug, CacheTotals, Care, CrewStats, DiffView, FlashRating, FolderToggles, Gadget, HudTab, Journal, SceneSetting, TurnSample, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
 import type { Achievement, Facts } from './achievements'
 import { ACHIEVEMENTS, achievementList, newlyUnlocked, parseUnlocked } from './achievements'
 import { placeFor } from './badgePalette'
@@ -19,7 +19,7 @@ import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
 import { gutter, ruleFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
-import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -39,9 +39,10 @@ import { FRESH_LEDGER, XP_PER_GREEN_TESTS, beginLedger, isTestCommand, noteEdit,
 import { completeTurn, isThinking, isTurnTrouble, keepTurnAlive, startTurn, touchTurn, turnLabel } from './turn'
 import { MIN_SCENE_WIDTH, sceneWidthFor } from './world'
 import type { Digest, TranscriptRow } from './tutorDigest'
-import { buildDigest, capGitOutput, codeExcerpts, diffArgs, isReadableNewFile, isSecretPath, logArgs, lsFilesArgs, nameStatusArgs, numstatArgs, planDiff, toTranscriptRows, type DiffPlan } from './tutorDigest'
+import { buildDigest, capGitOutput, codeExcerpts, diffArgs, isReadableNewFile, isSecretPath, logArgs, lsFilesArgs, maskDiff, MAX_CODE_MASKED, nameStatusArgs, numstatArgs, orderDiffFiles, planDiff, toTranscriptRows, type DiffPlan } from './tutorDigest'
 import type { CodeLookup } from './tutorCode'
-import { NO_CODE, excerptLookup, ownExcerpt } from './tutorCode'
+import { NO_CODE, excerptLookup, ownExcerpt, parseHunks } from './tutorCode'
+import { countDiffLines, diffHeading, diffNotice, diffPages, newFileDiff, newFilesArgs, nextFile, pageOf, turnedLine, type DiffPage } from './diffView'
 import type { ParseOutcome } from './tutorParse'
 import { anchoredFiles, cleanModelText, parseGrade, parseRound } from './tutorParse'
 import type { TutorConfig, TutorPlan, TutorPlanInput } from './tutorPlan'
@@ -141,6 +142,8 @@ const NOTHING_TOUCHED: readonly TouchedFile[] = []
 const treeTouched = atom({ plugin: 'mochi-crew', key: 'treeTouched' } as const, NOTHING_TOUCHED)
 const NO_TREE: TreeSnapshot | null = null
 const tree = atom({ plugin: 'mochi-crew', key: 'tree' } as const, NO_TREE)
+const NO_DIFF: DiffView | null = null
+const diffView = atom({ plugin: 'mochi-crew', key: 'diffView' } as const, NO_DIFF)
 const isTreeOn = atom({ plugin: 'mochi-crew', key: 'isTreeOn' } as const, true)
 const NO_TOGGLES: FolderToggles = {}
 const treeToggles = atom({ plugin: 'mochi-crew', key: 'treeToggles' } as const, NO_TOGGLES)
@@ -291,6 +294,9 @@ const loadSaved = async ($: EngineInterface): Promise<void> => {
   await update($, treeToggles, (): FolderToggles => NO_TOGGLES)
   await update($, treeWorktreeToggles, (): Readonly<Record<string, FolderToggles>> => NO_WORKTREE_TOGGLES)
   await update($, tree, (): TreeSnapshot | null => NO_TREE)
+  // A read still under way belongs to the session before.
+  diffReads += 1
+  await update($, diffView, (): DiffView | null => NO_DIFF)
 }
 
 /** The status of each agent this session knows, or undefined when the engine could not say. */
@@ -443,9 +449,12 @@ const step = async ($: EngineInterface): Promise<void> => {
   }
   paintedCells = ''
   blitRefusals += 1
-  // A run of refusals means the pane is closed or not on a terminal. Keep ticking while
-  // workers are on stage so they can still leave; otherwise stop until the next draw restarts it.
-  if (blitRefusals >= MAX_BLIT_REFUSALS && crew.length === 0) stopTicker()
+  // A run of refusals means the terminal's pane is closed: there is no scene until it draws again,
+  // and the next steps run only while something is fading or a worker is leaving.
+  if (blitRefusals < MAX_BLIT_REFUSALS) return
+  blitRefusals = 0
+  sceneSize = null
+  isTreePulsing = false
 }
 
 /** Scores a finished edit off the tool call's path; its failures are logged, never surfaced. */
@@ -1525,6 +1534,19 @@ const readTranscript = async ($: EngineInterface, root: string): Promise<readonl
   }
 }
 
+/** A new file's text, when it is safe to read (see isReadableNewFile); undefined otherwise, failures logged. */
+const readNewFile = async ($: EngineInterface, root: string, rootReal: string, path: string): Promise<string | undefined> => {
+  try {
+    const stat = await $.fs.stat(`${root}/${path}`, { resolve: true })
+    if (!isReadableNewFile(stat, rootReal) || stat.realPath === undefined) return undefined
+    // Read where it landed, not by the spelling that was checked.
+    return await $.fs.read(stat.realPath)
+  } catch (error: unknown) {
+    $.ui.log(`mochi-crew: could not read a new file: ${String(error)}`, { to: 'debug' })
+    return undefined
+  }
+}
+
 /**
  * The first lines of up to two new (untracked) files this session touched, never a
  * secret-looking one, a link, a large file or one that lands outside the project.
@@ -1536,16 +1558,8 @@ const readNewFiles = async ($: EngineInterface, root: string, touched: readonly 
   const rootReal = (await $.fs.stat(root, { resolve: true }).catch(() => undefined))?.realPath
   if (rootReal === undefined) return []
   const read = await Promise.all(paths.map(async path => {
-    try {
-      const stat = await $.fs.stat(`${root}/${path}`, { resolve: true })
-      if (!isReadableNewFile(stat, rootReal) || stat.realPath === undefined) return []
-      // Read where it landed, not by the spelling that was checked.
-      const text = await $.fs.read(stat.realPath)
-      return [{ path, text: text.split('\n').slice(0, TUTOR_NEW_FILE_LINES).join('\n') }]
-    } catch (error: unknown) {
-      $.ui.log(`mochi-crew: tutor could not read a new file: ${String(error)}`, { to: 'debug' })
-      return []
-    }
+    const text = await readNewFile($, root, rootReal, path)
+    return text === undefined ? [] : [{ path, text: text.split('\n').slice(0, TUTOR_NEW_FILE_LINES).join('\n') }]
   }))
   return read.flat()
 }
@@ -1556,16 +1570,20 @@ const tutorGit = async ($: EngineInterface, root: string, args: readonly string[
 
 /**
  * The first of a hardened diff's two steps: the paths whose old and new names are both safe,
- * from a repository-wide listing with renames found. None when git fails.
+ * from a repository-wide listing with renames found. Undefined when git fails.
  */
-const planChanges = async ($: EngineInterface, root: string, touched: readonly TouchedFile[], added: Readonly<Record<string, number>>): Promise<DiffPlan> => {
+const askForPlan = async ($: EngineInterface, root: string, touched: readonly TouchedFile[], added: Readonly<Record<string, number>>): Promise<DiffPlan | undefined> => {
   const [prefix, listed] = await Promise.all([
     tutorGit($, root, ['rev-parse', '--show-prefix']),
     tutorGit($, root, nameStatusArgs()),
   ])
-  if (prefix === undefined || listed === undefined) return { paths: [], blocked: 0, omitted: 0 }
+  if (prefix === undefined || listed === undefined) return undefined
   return planDiff(listed, prefix.replace(/\n$/, ''), touched, added)
 }
+
+/** askForPlan where a failed read may count as no changes. */
+const planChanges = async ($: EngineInterface, root: string, touched: readonly TouchedFile[], added: Readonly<Record<string, number>>): Promise<DiffPlan> =>
+  await askForPlan($, root, touched, added) ?? { paths: [], blocked: 0, omitted: 0 }
 
 /** The uncommitted changes a digest may show, read in two steps; each part is absent when git fails. */
 type DigestChanges = { readonly plan: DiffPlan; readonly numstat?: string; readonly diff?: string }
@@ -2501,6 +2519,95 @@ const readTree = async ($: EngineInterface): Promise<void> => {
   $.ui.invalidate('ui.render')
 }
 
+// Only the newest read of a diff is shown, so a slow one never replaces the file picked after it.
+let diffReads = 0
+
+/** What one read of a file's diff came to. */
+type FileDiff = Pick<DiffView, 'source' | 'isCut' | 'problem'>
+
+/** One file's masked diff, and whether it had to be cut; or why there is no text to show. */
+const readFileDiff = async ($: EngineInterface, root: string, file: string, isNew: boolean): Promise<FileDiff> => {
+  const shown = (source: string, whole: string): FileDiff =>
+    ({ source, isCut: countDiffLines(source) < countDiffLines(whole), problem: source === '' ? 'no-text' : null })
+  if (isNew) {
+    const rootReal = (await $.fs.stat(root, { resolve: true }).catch(() => undefined))?.realPath
+    const text = rootReal === undefined ? undefined : await readNewFile($, root, rootReal, file)
+    if (text === undefined) return { source: '', isCut: false, problem: 'unreadable' }
+    // A NUL means a binary, as git itself decides.
+    const whole = text.includes('\0') ? '' : newFileDiff(text)
+    return shown(maskDiff(whole, MAX_CODE_MASKED), whole)
+  }
+  const diff = await tutorGit($, root, diffArgs([file]))
+  if (diff === undefined) return { source: '', isCut: false, problem: 'git' }
+  return shown(ownExcerpt(codeExcerpts(diff, [file]), file) ?? '', diff)
+}
+
+/** The changed files and the diff of `wanted`, or of the first one when it has no changes any more; undefined when git fails. */
+const readDiff = async ($: EngineInterface, wanted: string | null): Promise<Omit<DiffView, 'line'> | undefined> => {
+  const root = await $.session.root()
+  const touched = await read($, treeTouched)
+  const linesAdded = (await read($, tree))?.added ?? {}
+  const plan = await askForPlan($, root, touched, linesAdded)
+  if (plan === undefined) return undefined
+  const others = ownTouched(touched).filter(path => !plan.paths.includes(path))
+  // Git's diff leaves out files it doesn't know yet, and those are often the ones just written.
+  const listed = others.length === 0 ? undefined : await tutorGit($, root, newFilesArgs(others))
+  if (others.length > 0 && listed === undefined) return undefined
+  const untracked = others.filter(path => listed?.split('\0').includes(path))
+  const added = untracked.filter(path => !isSecretPath(path))
+  const files = orderDiffFiles([...plan.paths, ...added], touched, linesAdded)
+  const hiddenCount = plan.blocked + plan.omitted + untracked.length - added.length
+  const file = (wanted !== null && files.includes(wanted) ? wanted : files[0]) ?? null
+  if (file === null) return { files, file, source: '', isCut: false, problem: null, hiddenCount }
+  const shown = await readFileDiff($, root, file, added.includes(file))
+  return shown.problem === 'git' ? undefined : { files, file, ...shown, hiddenCount }
+}
+
+/**
+ * Reads the open diff again, or for the first time. Local git only, filtered and masked as the
+ * tutor's reads are; nothing of it is sent. A read git fails keeps what is on screen.
+ */
+const loadDiff = async ($: EngineInterface, wanted: string | null): Promise<void> => {
+  diffReads += 1
+  const own = diffReads
+  const found = await readDiff($, wanted)
+  if (own !== diffReads) return
+  await update($, diffView, (current): DiffView | null => {
+    // Closed while git ran: it stays closed.
+    if (current === null) return null
+    if (found === undefined) return current.source === null ? { ...current, source: '', problem: 'git' } : current
+    return { ...found, line: current.file === found.file ? current.line : 0 }
+  })
+  $.ui.invalidate('ui.render')
+}
+
+/** Opens the diff of the file touched last, or goes back to the tree. */
+const toggleDiff = async ($: EngineInterface): Promise<null> => {
+  const isOpening = (await read($, diffView)) === null
+  await update($, diffView, (): DiffView | null =>
+    isOpening ? { files: [], file: null, source: null, isCut: false, problem: null, hiddenCount: 0, line: 0 } : null)
+  $.ui.invalidate('ui.render')
+  if (isOpening) await loadDiff($, null)
+  return null
+}
+
+/** Shows the next changed file; its name at once, so a second press moves on from it. */
+const showNextDiff = async ($: EngineInterface): Promise<null> => {
+  const moved = await update($, diffView, (current): DiffView | null =>
+    current === null ? null : { ...current, file: nextFile(current) ?? null, source: null, problem: null, line: 0 })
+  $.ui.invalidate('ui.render')
+  if (moved !== null) await loadDiff($, moved.file)
+  return null
+}
+
+/** Turns a page of the file the pages were cut from; from the latest place, so quick presses add up. */
+const turnDiffPage = async ($: EngineInterface, file: string | null, pages: readonly DiffPage[], by: number): Promise<null> => {
+  await update($, diffView, (current): DiffView | null =>
+    current === null || current.file !== file ? current : { ...current, line: turnedLine(pages, current.line, by) })
+  $.ui.invalidate('ui.render')
+  return null
+}
+
 /** Whether the pane is still open; assumed so when the engine can't say. */
 const isPaneOpen = async ($: EngineInterface): Promise<boolean> => {
   try {
@@ -2528,7 +2635,11 @@ const queueTreeRefresh = ($: EngineInterface): void => {
     for (;;) {
       isTreeReadDue = false
       try {
-        if (await isTreeWatched($)) await readTree($)
+        if (await isTreeWatched($)) {
+          await readTree($)
+          const shown = await read($, diffView)
+          if (shown !== null) await loadDiff($, shown.file)
+        }
       } catch (error: unknown) {
         $.ui.log(`mochi-crew: could not read the file tree: ${String(error)}`, { to: 'debug' })
       }
@@ -2848,7 +2959,7 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     // Only the terminal draws the scene.
     const isTerminal = e.surface === 'terminal'
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Code } = $.ui.resolve(e)
 
     const setting = await read($, sceneSetting)
     const isTreeShown = await read($, isTreeOn)
@@ -2857,10 +2968,27 @@ export const register: Register = (on, options) => {
     const tabs: readonly PaneControl[] = HUD_TABS.map((name, index) => ({
       key: `tab-${name}`, hotkey: String(index + 1), label: name, onPress: press(async () => (await selectTab($, name), null)),
     }))
+    const openDiff = tab === 'files' && isTreeShown ? await read($, diffView) : null
+    // Filled in when the diff is drawn, since a page's size depends on the controls' own height.
+    let pages: readonly DiffPage[] = []
+    const shownFile = openDiff?.file ?? null
+    const turnPage = (by: number) => press(() => turnDiffPage($, shownFile, pages, by))
+    const filesControls: readonly PaneControl[] = openDiff === null
+      ? [
+        ...(isTreeShown ? [{ key: 'diff', hotkey: 'd', label: 'diff', onPress: press(() => toggleDiff($)) }] : []),
+        { key: 'files', hotkey: 't', label: isTreeShown ? 'tree off' : 'tree on', onPress: press(() => runMascotCommand($, 'files')) },
+      ]
+      : [
+        { key: 'diff', hotkey: 'd', label: 'back', onPress: press(() => toggleDiff($)) },
+        { key: 'diff-next', hotkey: 'n', label: 'next file', onPress: press(() => showNextDiff($)) },
+        { key: 'diff-down', hotkey: 'j', label: 'down', onPress: turnPage(1) },
+        { key: 'diff-up', hotkey: 'k', label: 'up', onPress: turnPage(-1) },
+        ...(isTerminal && shownFile !== null ? [{ key: 'diff-open', hotkey: 'o', label: 'open', onPress: press(() => openInEditor($, undefined, shownFile, e.surface)) }] : []),
+      ]
     const controls: readonly PaneControl[] = [
       { key: 'tutor', hotkey: 'q', label: 'tutor', onPress: press(() => openTutor($)) },
       ...(isTerminal ? [{ key: 'scene', hotkey: 'v', label: 'scene', onPress: press(() => runMascotCommand($, 'scene')) }] : []),
-      ...(tab === 'files' ? [{ key: 'files', hotkey: 't', label: isTreeShown ? 'tree off' : 'tree on', onPress: press(() => runMascotCommand($, 'files')) }] : []),
+      ...(tab === 'files' ? filesControls : []),
       ...(tab === 'mochi' ? [
         { key: 'pet', hotkey: 'p', label: 'pet', onPress: press(() => react($, 'pet')) },
         { key: 'feed', hotkey: 'f', label: 'feed', onPress: press(() => react($, 'feed')) },
@@ -2902,7 +3030,7 @@ export const register: Register = (on, options) => {
       const rows = sessionTreeRows({ snapshot, focus, touched: touchedFiles, toggles: await read($, treeToggles), worktreeToggles: await read($, treeWorktreeToggles) })
       const shown = windowRows(rows, anchorOf(rows, touchedFiles, focus), budget - 1)
       // The ticker drives the pulse, and it rests without a scene: the mark then stays lit.
-      isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
+      if (isTerminal) isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
       return (
         <Box flexDirection="column" alignItems="flex-start">
           <Text wrap="truncate-end">
@@ -2917,11 +3045,36 @@ export const register: Register = (on, options) => {
       )
     }
 
+    /** The open diff: two lines on what is shown, then a page of masked code. */
+    const drawDiff = (view: DiffView) => {
+      const note = (text: string) => hudRow({ key: 'diff-note', rank: 0, cells: [{ text: gutter('diff'), tone: 'label' }, { text, tone: 'value' }] })
+      const leftOut = view.hiddenCount > 0 ? `  ${view.hiddenCount} left out` : ''
+      if (view.file === null) return note(`${diffNotice(view)}${leftOut}`)
+      const hunks = parseHunks(view.source ?? '')
+      pages = diffPages(hunks, budget - 2)
+      const at = pageOf(pages, view.line)
+      const page = pages[at]
+      const { name, folder, added, removed, place } = diffHeading(view, hunks, at, pages.length)
+      return (
+        <Box key="diff" flexDirection="column">
+          <Text wrap="truncate-end">
+            <Text dimColor>{gutter('diff')}</Text>
+            <Text bold>{safeText(name)}</Text>
+            <Text color={THEME.good}>{added > 0 ? `  +${added}` : ''}</Text>
+            <Text color={THEME.alert}>{removed > 0 ? `  -${removed}` : ''}</Text>
+            <Text dimColor>{folder === '' ? '' : `  ${safeText(folder)}`}</Text>
+          </Text>
+          {budget > 1 && <Text dimColor wrap="truncate-end">{gutter('')}{page === undefined ? diffNotice(view) : place}</Text>}
+          {budget > 2 && page !== undefined && <Code key={`diff-code-${at}`} format="diff" source={page.source} path={view.file} wrap="truncate-end" />}
+        </Box>
+      )
+    }
+
     const treeEntry = (row: TreeRow) => {
       const parts = rowParts(row, inner)
       const workerColor = row.workerId === undefined ? undefined : hatOf(row.workerId).text
       const isActive = row.tone === 'active'
-      const isPulseLit = !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
+      const isPulseLit = scene === null || !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
       const glyphColor = isActive ? (isPulseLit ? ACCENT : TRACK) : workerColor
       const nameColor = isActive ? ACCENT : workerColor
       const isDim = row.tone === 'dim'
@@ -2966,41 +3119,47 @@ export const register: Register = (on, options) => {
       </Text>
     )
 
-    /** Each tab reads only the state it draws, so a change to another tab's figures redraws nothing. */
+    // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
+    const readStatsView = async () =>
+      ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history), totals: await read($, journal) })
+    const readMochiView = async () => {
+      const wellbeing = careAt(await read($, care), now)
+      return {
+        stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
+        badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
+      }
+    }
     const drawTab = async () => {
       switch (tab) {
         case 'now': {
           const diary = await read($, journal)
           const done = await read($, missions)
           const focus = await read($, treeFocus)
-          return nowRows({
+          const view = {
             bug: liveBug,
             crew: onStage,
             meter: await readMeterView($, isWorking),
-            filesLine: treeLine(focus, await read($, treeTouched)),
+            filesLine: isTreeShown ? treeLine(focus, await read($, treeTouched)) : null,
             isFileLive: focus !== null,
             missionLine: missionLine(done, diary),
             missionCount: missionCount(done),
             journalLine: journalLine(diary),
-          }, columns, budget).map(hudRow)
+          }
+          // Above the prompt every row comes out of the conversation, so the pane stays short there.
+          if (e.props.placement === 'inline' || e.props.placement === 'widget') return nowRows(view, columns, budget).map(hudRow)
+          const help = isTerminal && !e.props.isFocused ? 'ctrl+x then tab, then the key shown' : null
+          return overviewRows({ now: view, stats: await readStatsView(), mochi: await readMochiView(), help }, columns, budget).map(hudRow)
         }
         case 'stats':
-          return statsRows({
-            meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history),
-          }, columns, budget).map(hudRow)
+          return statsRows(await readStatsView(), columns, budget).map(hudRow)
         case 'files':
-          return [await drawTree()]
-        case 'mochi': {
-          const wellbeing = careAt(await read($, care), now)
-          return mochiRows({
-            stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
-            badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
-          }, columns, budget).map(hudRow)
-        }
+          return [openDiff === null ? await drawTree() : drawDiff(openDiff)]
+        case 'mochi':
+          return mochiRows(await readMochiView(), columns, budget).map(hudRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.
-    isTreePulsing = false
+    if (isTerminal) isTreePulsing = false
     const body = await drawTab()
 
     // One status line. A bug still wins over a quiz; with no quiz, whose turn it is comes first
@@ -3038,7 +3197,12 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    sceneSize = scene
+    // The ticker paints the terminal's scene; another surface showing the session must not stop it.
+    if (isTerminal) {
+      sceneSize = scene
+      // Refusals of the pane before this draw say nothing about the new one.
+      blitRefusals = 0
+    }
     if (scene === null) {
       // No ticker runs without a scene, so time-based text gets a slow beat of its own.
       hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => {

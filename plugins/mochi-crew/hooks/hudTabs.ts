@@ -147,13 +147,15 @@ export const nowRows = (view: NowView, columns: number, budget: number): readonl
     ...crew,
     ...meterRow(view.meter, columns, 'meter-context', 7),
     ...(view.filesLine === null ? [] : [{ key: 'files', rank: 6, cells: [label('files'), { text: view.filesLine, tone: view.isFileLive ? 'accent' as const : 'value' as const }] }]),
-    { key: 'next', rank: 5, cells: [label('next'), { text: view.missionLine, tone: 'value' }, { text: `  ${view.missionCount}`, tone: 'dim' }] },
-    ...(view.journalLine === null ? [] : [{ key: 'log', rank: 4, cells: [label('log'), { text: view.journalLine, tone: 'dim' as const }] }]),
+    { key: 'next', rank: 5, cells: [label('goal'), { text: view.missionLine, tone: 'value' }, { text: `  ${view.missionCount} done`, tone: 'dim' }] },
+    ...(view.journalLine === null ? [] : [{ key: 'log', rank: 4, cells: [label('so far'), { text: view.journalLine, tone: 'dim' as const }] }]),
   ]
   const full = build(crewRows(view.crew))
   if (summary === null || full.length <= budget) return fitRows(full, budget)
   return fitRows(build([{ key: 'crew', rank: 8, cells: [label('crew'), { text: summary, tone: 'value' }] }]), budget)
 }
+
+export type SessionTotals = { readonly turns: number; readonly edits: number; readonly shipped: number; readonly workingMs: number }
 
 /** Everything the Stats tab draws from. */
 export type StatsView = {
@@ -161,11 +163,15 @@ export type StatsView = {
   /** Context fill after each change, oldest first. */
   readonly contextTrail: readonly number[]
   readonly history: readonly TurnSample[]
+  /** Whole-session figures: the history keeps only the latest turns. */
+  readonly totals: SessionTotals
 }
 
 const CONTEXT_CHART_ROWS = 3
 /** Room kept right of a chart for its note. */
 const CHART_NOTE = 12
+
+const chartWidth = (columns: number): number => Math.max(8, Math.min(40, columns - 2 - GUTTER - CHART_NOTE))
 
 const contextChart = (trail: readonly number[], width: number): readonly HudRow[] =>
   // One point is a figure, not a trend, and the gauge above already shows it.
@@ -198,30 +204,29 @@ const cacheMix = (view: MeterView, width: number): readonly HudRow[] => {
   ]
 }
 
-const historyRows = (history: readonly TurnSample[], width: number): readonly HudRow[] => {
+const historyRows = (history: readonly TurnSample[], totals: SessionTotals, width: number): readonly HudRow[] => {
   if (history.length === 0) return []
   const durations = history.map(sample => sample.durationMs)
-  const average = durations.reduce((sum, ms) => sum + ms, 0) / durations.length
+  const average = totals.workingMs / Math.max(1, totals.turns)
   const edits = history.map(sample => sample.edits)
-  const shipped = history.filter(sample => sample.outcome === 'answer' && sample.edits > 0).length
   return [
     { key: 'turns', rank: 6, cells: [label('turns'), ...sparkline(durations, width), { text: `  avg ${formatDuration(average)}`, tone: 'dim' }] },
-    { key: 'edits', rank: 4, cells: [label('edits'), ...sparkline(edits, width), { text: `  ${edits.reduce((sum, count) => sum + count, 0)} total`, tone: 'dim' }] },
+    { key: 'edits', rank: 4, cells: [label('edits'), ...sparkline(edits, width), { text: `  ${totals.edits} total`, tone: 'dim' }] },
     {
       key: 'results',
       rank: 6,
       cells: [
         label('results'),
         ...resultStrip(history.map(({ outcome, edits: count }) => ({ outcome, hasShipped: count > 0 })), width),
-        { text: `  ${shipped} shipped`, tone: 'dim' },
+        { text: `  ${totals.shipped} shipped`, tone: 'dim' },
       ],
     },
   ]
 }
 
 /** The Stats tab: the session meter, then charts over this session's turns. */
-export const statsRows = ({ meter, contextTrail, history }: StatsView, columns: number, budget: number): readonly HudRow[] => {
-  const width = Math.max(8, Math.min(40, columns - 2 - GUTTER - CHART_NOTE))
+export const statsRows = ({ meter, contextTrail, history, totals }: StatsView, columns: number, budget: number): readonly HudRow[] => {
+  const width = chartWidth(columns)
   const rows = [
     ...meterRow(meter, columns, 'meter-model', 4),
     ...meterRow(meter, columns, 'meter-context', 9),
@@ -230,7 +235,7 @@ export const statsRows = ({ meter, contextTrail, history }: StatsView, columns: 
     ...cacheMix(meter, width),
     ...meterRow(meter, columns, 'meter-limits', 8),
     ...meterRow(meter, columns, 'meter-cost', 7),
-    ...historyRows(history, width),
+    ...historyRows(history, totals, width),
   ]
   if (rows.length === 0) return [{ key: 'stats-empty', rank: 9, cells: [{ text: 'Charts start after Claude’s first reply.', tone: 'dim' }] }]
   // A slice of a chart, or a bar without its legend, misleads: those groups stay whole or go.
@@ -268,4 +273,48 @@ export const mochiRows = ({ stats, mood, energy, badges, missionsDone }: MochiVi
     { key: 'badges', rank: 6, cells: [label('badges'), ...pips(badges, ACHIEVEMENTS.length), { text: `  ${badges}/${ACHIEVEMENTS.length}`, tone: 'dim' }] },
     { key: 'goals', rank: 4, cells: [label('goals'), ...pips(missionsDone, MISSIONS.length), { text: `  ${missionsDone}/${MISSIONS.length} this session`, tone: 'dim' }] },
   ], budget)
+}
+
+/** A titled part of the overview; `about` says in plain words what its figures mean. */
+type Section = { readonly key: string; readonly title: string; readonly about: string; readonly rows: readonly HudRow[] }
+
+const sectionRows = ({ key, title, about, rows }: Section): readonly HudRow[] => [
+  { key: `${key}-gap`, rank: 0, cells: [{ text: ' ', tone: 'dim' }] },
+  { key: `${key}-title`, rank: 0, cells: [{ text: title, tone: 'strong' }, { text: `  ${about}`, tone: 'dim' }] },
+  ...rows,
+]
+
+/** Everything the Now tab draws from in a pane with room to spare. */
+export type OverviewView = {
+  readonly now: NowView
+  readonly stats: StatsView
+  readonly mochi: MochiView
+  /** How to reach the keys, or null while the pane already has them. */
+  readonly help: string | null
+}
+
+/**
+ * The Now tab in a tall pane: what is happening, then the other tabs' figures under plain titles,
+ * each part whole or not at all. Parts give way from the last one up, and the trend chart takes
+ * only rows nothing else wants, so what shows never swaps around as figures arrive.
+ */
+export const overviewRows = ({ now, stats, mochi, help }: OverviewView, columns: number, budget: number): readonly HudRow[] => {
+  const all = Number.POSITIVE_INFINITY
+  const usage = statsRows({ ...stats, history: [] }, columns, all).filter(row => row.key !== 'meter-context' && row.key !== 'stats-empty')
+  const turns = historyRows(stats.history, stats.totals, chartWidth(columns))
+  const sections: readonly Section[] = [
+    { key: 'usage', title: 'Usage', about: 'what this chat uses', rows: usage },
+    { key: 'turns', title: 'Turns', about: 'one mark per reply, newest on the right', rows: turns },
+    // The goal line above already counts the goals.
+    { key: 'mochi', title: 'Mochi', about: 'grows as work gets done', rows: mochiRows(mochi, columns, all).filter(row => row.key !== 'goals') },
+    { key: 'help', title: 'Keys', about: help ?? '', rows: [] },
+  ].filter(section => section.rows.length > 0 || (section.key === 'help' && help !== null))
+  const isTrend = (row: HudRow): boolean => row.key.startsWith('context-chart-')
+  const rows = [...nowRows(now, columns, budget)]
+  for (const section of sections) {
+    const next = sectionRows(section)
+    if ([...rows, ...next].filter(row => !isTrend(row)).length > budget) break
+    rows.push(...next)
+  }
+  return rows.length <= budget ? rows : rows.filter(row => !isTrend(row))
 }

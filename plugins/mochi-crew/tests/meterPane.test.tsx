@@ -113,7 +113,7 @@ describe('session meter in the pane', () => {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: paneProps() })
       await ui.press({ key: 'tab-stats' })
       await shows(ui, 'opus 5.5')
-      await shows(ui, ' 62  ')
+      await shows(ui, ' 62% ')
       await shows(ui, '48%')
       await shows(ui, '$4.12')
       // Mochi's own figures are one tab away.
@@ -169,7 +169,7 @@ describe('session meter in the pane', () => {
     await $.session.measure(measureEvent({ usd: 1 }))
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps(7) })
     await ui.press({ key: 'tab-stats' })
-    await shows(ui, ' 62  ')
+    await shows(ui, ' 62% ')
     await shows(ui, '$1.00')
     await lacks(ui, 'opus 5.5')
     await ui.unmount()

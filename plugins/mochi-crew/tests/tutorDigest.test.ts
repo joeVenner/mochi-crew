@@ -16,7 +16,7 @@ import {
   layoutSummary,
   logArgs,
   MAX_DIFF_PATHS,
-  maskDiffForModel,
+  maskDiff,
   maskForModel,
   nameStatusArgs,
   numstatArgs,
@@ -101,13 +101,13 @@ describe('tutorDigest', () => {
     expect(masked.includes('sk-test')).toBe(false)
   })
 
-  test('maskDiffForModel masks URL credentials and YAML secrets behind a diff marker', async () => {
+  test('maskDiff masks URL credentials and YAML secrets behind a diff marker', async () => {
     const body = ['@@ -1,2 +1,3 @@', '+postgres://admin:pa55word@db.local/app', '-DATABASE_URL=mysql://root:hunter2@host/x', ' password: hunter2', '+ok line'].join('\n')
-    const masked = maskDiffForModel(body, 10_000)
+    const masked = maskDiff(body, 10_000)
     expect(masked).toBe(['@@ -1,2 +1,3 @@', `+postgres://${MASK}@db.local/app`, `-DATABASE_URL=mysql://${MASK}@host/x`, ` password: ${MASK}`, '+ok line'].join('\n'))
     // The plain mask treats a marker as text, which is what hid the URL rule's anchor.
     expect(maskForModel('+postgres://admin:pa55word@db.local/app', 10_000).includes('pa55word')).toBe(true)
-    expect(maskDiffForModel('', 100)).toBe('')
+    expect(maskDiff('', 100)).toBe('')
   })
 
   test('buildDigest masks a password typed into a prompt and quoted in a reply', async () => {
@@ -526,4 +526,22 @@ describe('tutorDigest', () => {
     expect(excerpt.length <= 16_000).toBe(true)
     expect(excerpt.startsWith('@@ -0,0 +1,4000 @@')).toBe(true)
   })
+})
+
+test('what a hunk holds of a private key is masked without its BEGIN line, and the hunk still parses', async () => {
+  const body = 'QUJDa1'.repeat(11).slice(0, 64)
+  const tail = 'QUJDREVG='
+  const hunk = [`@@ -5,4 +5,4 @@`, ` ${body}`, `-${body}`, `+  "${body}\\n" +`, `-${tail}`, `+${tail}`, ' -----END PRIVATE KEY-----'].join('\n')
+  const masked = maskDiff(hunk, 10_000)
+  expect(masked).not.toContain('QUJD')
+  expect(masked.split('\n').map(line => line.charAt(0))).toEqual(['@', ' ', '-', '+', '-', '+', ' '])
+  const plain = "+import { somethingWithAVeryLongName } from './a/path/that/is/quite/long/indeed/and/more'\n+word"
+  expect(maskDiff(plain, 10_000)).toBe(plain)
+  // A comment ruler, a checksum and a long path are code, not keys.
+  const code = [`+${'/'.repeat(78)}`, `+  "${'0a1b2c3d'.repeat(8)}",`, `+${'src/components/'.repeat(5)}Button2`].join('\n')
+  expect(maskDiff(code, 10_000)).toBe(code)
+})
+
+test('a digest keeps the tabs of the code it excerpts, for its cards', async () => {
+  expect(maskDiff('@@ -1,1 +1,1 @@\n+\t\treturn nil\u0007', 1_000)).toBe('@@ -1,1 +1,1 @@\n+\t\treturn nil?')
 })

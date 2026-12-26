@@ -117,24 +117,27 @@ session so far.
 
 ```
 EXP     Explorer · look notes.md
-context  62  ━━━━━━━━━━━━━━━━  620k/1M
+context  62% ━━━━━━━━━━━━━━━━  620k/1M
 files   editing hooks/register.tsx
-next    Ship 3 turns (1/3)  1/4
-log     3 files · 5 turns · 4m 12s working
+goal    Ship 3 turns (1/3)  1/4 done
+so far  3 files · 5 turns · 4m 12s working
 ```
+
+In a tall pane this tab goes on with the other figures under plain titles: Usage, Turns and Mochi, and
+how to reach the keys.
 
 **`2` stats**: the [session meter](#session-meter) with charts over this session's turns.
 
 ```
 model   opus 5.5  plan
-context  62  ━━━━━━━━━━━━━━━━  620k/1M
+context  62% ━━━━━━━━━━━━━━━━  620k/1M
 trend          ▁▅      of 100%
              ▂▅██  ▃▇
         ▁▂▃▅▇████▅▇██
 cache   91%  warm 4m more
 input   ████████████████▒░
         █ cached ▒ stored ░ new
-5h       34  ━━━━━━━━━━━━━━━━  7d 12%
+5h       34% ━━━━━━━━━━━━━━━━  7d 12%
 turns   ▁▂▁▄▇▁▃▂▁▅▃  avg 59s
 edits   ▁▁▂▁▃▄▁▅▆▁▇  37 total
 results □■■□■×□■–□■  5 shipped
@@ -147,7 +150,10 @@ results □■■□■×□■–□■  5 shipped
 | `turns` · `edits` | how long each turn took and its clean edits, newest on the right |
 | `results` | `■` shipped a change, `□` answered, `–` interrupted, `×` failed or declined |
 
-**`3` files**: the [file tree](#file-tree), with the whole tab to itself.
+**`3` files**: the [file tree](#file-tree), with the whole tab to itself. Press `d` to read the changes
+instead: the diff against the last commit of the file Claude touched last, new files included. `n` goes
+to the next changed file, `j` and `k` page down and up, `o` opens the file in your editor, and `d` goes
+back to the tree. It follows along as Claude edits.
 
 **`4` mochi**: level, mood, energy, streak, badges and goals, and the buttons to look after Mochi.
 
@@ -187,9 +193,9 @@ Claude's first reply.
 | Row | Meaning |
 |---|---|
 | `model   opus 5.5  plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
-| `context  62  ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
+| `context  62% ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
 | `cache   91%  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
-| `5h  34  ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
+| `5h  34% ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
 | `cost    $4.12 est` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate |
 
 A toast appears once when context reaches 80% or 90%, when a plan or spend window reaches 80% or
@@ -586,15 +592,22 @@ Commands:
   included, private-key blocks are removed, and tokens and API keys of well-known shapes, auth
   headers, URL credentials and secret-named values (`API_KEY=…`, `password: …`) are masked, in diff
   lines and file names too. Masking works by pattern, so it can miss a secret in an unusual form.
-  A secret copied, or moved and mostly rewritten, under an ordinary name is not a rename to git,
+  A secret copied, moved without staging the move, or moved and mostly rewritten, under an ordinary
+  name is not a rename to git,
   so only masking guards it.
 - **Model replies are only drawn.** They are shown as plain text, with tabs turned into spaces and
   control, invisible and bidirectional characters replaced, and are never run or sent back to the
   session. Nothing runs in the background, and `tutorContext: digest` never reuses the chat.
+- **The Files tab's diff stays on your screen.** It is read by local git when you press `d`, and again
+  after an edit while it is open; no model sees it. Files with secret-looking names, lockfiles and
+  build output are left out and counted, and secrets in the code are masked by the same patterns the
+  tutor uses. It covers the project's own checkout, not linked worktrees.
 - **Local commands, no shell.** The file tree lists folders on the way to edited files and runs
   `git rev-parse`, `git status`, `git diff --numstat`, `git branch` and `git worktree list` in the
   project (and `git status` and `git diff` in its worktrees), and a tutor round runs `git rev-parse`,
-  `git log`, `git diff` and `git ls-files` in the project, all without taking git's index lock and
+  `git log`, `git diff` and `git ls-files` in the project. The Files tab's diff runs `git rev-parse`,
+  `git diff` and `git ls-files`, and reads a new file itself only when it is a regular file of at most
+  200 KB inside the project, never a link. All of it runs without taking git's index lock and
   with the repository's fsmonitor command turned off. File and branch names are drawn with control,
   invisible, bidirectional and tag characters replaced. Clicking a file runs your editor with that
   file's path. Commands run by argument list, never through a shell, and only for files that
@@ -662,6 +675,7 @@ state and the pane.
 | `care.ts` · `events.ts` · `checks.ts` | mood and reactions, bugs and quips, what a shell command checks and whether it only looks |
 | `hudTabs.ts` · `hudSettings.ts` · `hud.ts` · `charts.ts` · `history.ts` | the HUD's tabs and how the pane is split, saved choices, layout helpers, charts and the turns they draw |
 | `mascot.ts` · `redact.ts` | labels, secret masking |
+| `diffView.ts` | the Files tab's diff: paging and heading |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |
 | `badge.ts` · `badgePalette.ts` · `badgeTitle.ts` · `badgeTty.ts` · `badgeTerminal.ts` · `badgeRecords.ts` · `badgeCommand.ts` | session badge: lifecycle, colors, titles, finding the tab, Terminal.app, saved records, `/mascot badge` |
