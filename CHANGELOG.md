@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-26
+
 ### Added
 
 - Read what Claude changed without leaving the pane: `d` in the files tab shows the diff of the file
