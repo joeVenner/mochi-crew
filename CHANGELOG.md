@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- Read what Claude changed without leaving the pane: `d` in the files tab shows the diff of the file
+  touched last, new files included. `n` goes to the next file, `j` and `k` page through it, `o` opens
+  it in your editor. Secret-looking files are left out and secrets in the code masked.
+
 ## [1.11.0] - 2026-12-26
 
 ### Changed

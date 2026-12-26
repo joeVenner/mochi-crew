@@ -150,7 +150,10 @@ results □■■□■×□■–□■  5 shipped
 | `turns` · `edits` | how long each turn took and its clean edits, newest on the right |
 | `results` | `■` shipped a change, `□` answered, `–` interrupted, `×` failed or declined |
 
-**`3` files**: the [file tree](#file-tree), with the whole tab to itself.
+**`3` files**: the [file tree](#file-tree), with the whole tab to itself. Press `d` to read the changes
+instead: the diff against the last commit of the file Claude touched last, new files included. `n` goes
+to the next changed file, `j` and `k` page down and up, `o` opens the file in your editor, and `d` goes
+back to the tree. It follows along as Claude edits.
 
 **`4` mochi**: level, mood, energy, streak, badges and goals, and the buttons to look after Mochi.
 
@@ -594,6 +597,10 @@ Commands:
 - **Model replies are only drawn.** They are shown as plain text, with tabs turned into spaces and
   control, invisible and bidirectional characters replaced, and are never run or sent back to the
   session. Nothing runs in the background, and `tutorContext: digest` never reuses the chat.
+- **The Files tab's diff stays on your screen.** It is read by local git when you press `d`, and again
+  after an edit while it is open; no model sees it. Files with secret-looking names, lockfiles and
+  build output are left out and counted, and secrets in the code are masked by the same patterns the
+  tutor uses. It covers the project's own checkout, not linked worktrees.
 - **Local commands, no shell.** The file tree lists folders on the way to edited files and runs
   `git rev-parse`, `git status`, `git diff --numstat`, `git branch` and `git worktree list` in the
   project (and `git status` and `git diff` in its worktrees), and a tutor round runs `git rev-parse`,
@@ -665,6 +672,7 @@ state and the pane.
 | `care.ts` · `events.ts` · `checks.ts` | mood and reactions, bugs and quips, what a shell command checks and whether it only looks |
 | `hudTabs.ts` · `hudSettings.ts` · `hud.ts` · `charts.ts` · `history.ts` | the HUD's tabs and how the pane is split, saved choices, layout helpers, charts and the turns they draw |
 | `mascot.ts` · `redact.ts` | labels, secret masking |
+| `diffView.ts` | the Files tab's diff: paging and heading |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |
 | `badge.ts` · `badgePalette.ts` · `badgeTitle.ts` · `badgeTty.ts` · `badgeTerminal.ts` · `badgeRecords.ts` · `badgeCommand.ts` | session badge: lifecycle, colors, titles, finding the tab, Terminal.app, saved records, `/mascot badge` |

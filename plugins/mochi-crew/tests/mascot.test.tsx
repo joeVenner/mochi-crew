@@ -786,7 +786,7 @@ describe('pane buttons', () => {
     mock.clock(on)
     mock.store(on)
     const expected = {
-      now: [], stats: [], files: ['files:t'],
+      now: [], stats: [], files: ['diff:d', 'files:t'],
       mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
     } as const
     for (const surface of ['terminal', 'desktop'] as const) {

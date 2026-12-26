@@ -153,7 +153,8 @@ const headerOf = (lines: readonly HunkLine[]): string => {
   return `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`
 }
 
-const render = (lines: readonly HunkLine[]): string => [headerOf(lines), ...lines.map(line => codeLine(`${line.marker}${line.text}`))].join('\n')
+/** Consecutive lines of one hunk as a diff with a header of its own, so `<Code>` parses it. */
+export const hunkText = (lines: readonly HunkLine[]): string => [headerOf(lines), ...lines.map(line => codeLine(`${line.marker}${line.text}`))].join('\n')
 
 /**
  * A window of a hunk around the lines at `indices`, as a diff with its own `@@` header so `<Code>`
@@ -170,7 +171,7 @@ export const codeWindow = (hunk: Hunk, indices: readonly number[], maxLines: num
   for (let size = Math.min(maxLines, count); size >= span; size -= 1) {
     const before = Math.floor((size - span) / 2)
     const start = Math.max(0, Math.min(low - before, count - size))
-    const diff = render(hunk.lines.slice(start, start + size))
+    const diff = hunkText(hunk.lines.slice(start, start + size))
     if (diff.length <= CODE_MAX_CHARS) return diff
   }
   return null

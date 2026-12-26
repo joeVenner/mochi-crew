@@ -584,7 +584,7 @@ const diffPart = (sources: DigestSources, budget: number): DiffPart => {
 
 // A fork round's card may quote any changed line the chat saw, so its local read keeps more of
 // each file than a digest sends; masking still stops here, so a 1 MB diff is never redacted whole.
-const MAX_CODE_MASKED = 16_000
+export const MAX_CODE_MASKED = 16_000
 
 /**
  * The masked excerpts a fork round's code cards are cut from (B.3), by file: each of `paths`
