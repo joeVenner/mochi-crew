@@ -37,6 +37,16 @@ const NOT_A_RUN = /(?:^|\s)(?:--collect-only|--co|--no-run|--help|-h|--listTests
 /** Whether one command only asks a tool about itself, or lists what it would do. */
 export const isInfoOnly = (part: string): boolean => NOT_A_RUN.test(part)
 
+/** Whether one command runs a known test suite. */
+export const isTestRunner = (part: string): boolean => TEST_RUNNER.test(part)
+
+/** A line without the blank lines and `;` that end it: they run nothing, so its exit is the last command's. */
+export const withoutTail = (line: string): string => {
+  let end = line.length
+  while (end > 0 && /[\s;]/.test(line[end - 1] ?? '')) end -= 1
+  return line.slice(0, end)
+}
+
 /** One shell command of a line, cleaned of a leading `(` and env assignments. */
 export const commandPart = (part: string): string =>
   part.trim().replace(/^\(+\s*/, '').replace(LEADING_ENV, '').replace(/\s+/g, ' ')
@@ -52,7 +62,7 @@ export const commandPart = (part: string): string =>
  * Quoted and escaped separators do not split the line (see splitShellLine).
  */
 export const isTestCommand = (command: string): boolean => {
-  const { parts, separators } = splitShellLine(command)
+  const { parts, separators } = splitShellLine(withoutTail(command))
   return parts.some((raw, index) => {
     const part = commandPart(raw)
     return TEST_RUNNER.test(part) && !isInfoOnly(part) && separators.slice(index).every(separator => separator === '&&')

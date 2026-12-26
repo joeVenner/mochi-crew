@@ -66,10 +66,27 @@ describe('what a failed line leaves to prove', () => {
       ['gh pr create', 'gh pr view'], ['docker compose up', 'docker compose ps'], ['claude plugin test .', 'claude plugin validate .'],
       ['git -C repo push', 'git -C repo status'], ['npm --prefix web test', 'npm --prefix web run lint'],
       ['npm --prefix web test', 'npm --prefix api test'], ['yarn workspace web test', 'yarn workspace web lint'],
+      ['pytest tests/a.py', 'pytest tests/b.py'], ['npm install foo', 'npm install bar'], ['cd a && npm test', 'cd b && npm test'],
+      ['npm test --workspace=web', 'npm test --workspace=api'], ['npm test', 'npm test a.test.ts'],
       ['curl -f http://a.test', 'curl -f http://b.test'], ['python3 a.py', 'python3 b.py'], ['node -e "x()"', 'node -e "y()"'],
       ['for f in a; do node $f; done', 'for f in b; do node $f; done'], ['python3 - <<EOF\nx\nEOF', 'python3 - <<EOF\ny\nEOF'],
     ] as const
     expect(pairs.filter(([failed, passed]) => isFix(failed, passed))).toEqual([])
+  })
+
+  test('the same target, everything, or a reworded message is a fix', async () => {
+    const pairs = [
+      ['pytest tests/a.py', 'pytest tests/a.py -q'], ['pytest tests/a.py', 'pytest'], ['vitest', 'npx vitest run'],
+      ['cd web && npm test', 'npm test'], ['git commit -m "one"', 'git commit -m "two"'],
+      ['npm test', 'npm test\n'], ['npm test;', 'npm test'], ['npm test', '\nnpm run lint\nnpm test\n\n'],
+    ] as const
+    expect(pairs.filter(([failed, passed]) => !isFix(failed, passed))).toEqual([])
+    expect(isFix('npm test', 'npm test &\n')).toBe(false)
+  })
+
+  test('a host given with -h is not a call for help', async () => {
+    for (const line of ['psql -h db -f m.sql', 'redis-cli -h db ping', 'helm install x --version 1.2']) expect(checksOf(line)).toHaveLength(1)
+    for (const line of ['docker run --help', 'psql --version', 'git push --dry-run origin']) expect(checksOf(line)).toEqual([])
   })
 
   test('asking for a version, help or a list does not prove a run', async () => {
@@ -91,6 +108,6 @@ describe('what a failed line leaves to prove', () => {
 
   test('the text of an unknown command is not kept', async () => {
     expect(checksOf('curl -H "Authorization: Bearer sk-test-123456789" http://a.test').join()).not.toContain('sk-test')
-    expect(checksOf('make API_TOKEN=sk-test-123456789 deploy').join()).toMatch(/^make deploy#\w+$/)
+    expect(checksOf('make API_TOKEN=sk-test-123456789 deploy').join()).toMatch(/^make deploy~\w+$/)
   })
 })

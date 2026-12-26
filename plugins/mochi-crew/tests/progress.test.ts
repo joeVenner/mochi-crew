@@ -3,6 +3,14 @@ import { describe, expect, test } from 'claude-code/testing'
 import { EMPTY_STATS, XP_PER_EDIT, applyEdit } from '../hooks/game'
 import { FRESH_LEDGER, XP_PER_SHIPPED_TURN, beginLedger, isTestCommand, noteEdit, noteGreenTests, settleTurn, shippedBonus, splitShellLine } from '../hooks/progress'
 
+import { withoutTail } from '../hooks/progress'
+
+test('a suite that ends in a blank line still counts, one sent to the background does not', async () => {
+  expect(isTestCommand('npm test\n')).toBe(true)
+  expect(isTestCommand('npm test &\n')).toBe(false)
+  expect(withoutTail(' ;\n')).toBe('')
+})
+
 describe('progress', () => {
   test('test runners are recognised, other commands are not', async () => {
     for (const command of ['npm test', 'npm run test -- --watch=false', 'pnpm test', 'bun test', 'pytest -q', 'cd api && cargo test', 'go test ./...', 'npx vitest run', 'claude plugin test .', 'CI=1 python -m pytest', './gradlew test', 'npm ci && npm test', 'false || npm test', 'npm test && echo ok']) {
