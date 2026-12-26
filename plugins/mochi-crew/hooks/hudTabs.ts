@@ -147,8 +147,8 @@ export const nowRows = (view: NowView, columns: number, budget: number): readonl
     ...crew,
     ...meterRow(view.meter, columns, 'meter-context', 7),
     ...(view.filesLine === null ? [] : [{ key: 'files', rank: 6, cells: [label('files'), { text: view.filesLine, tone: view.isFileLive ? 'accent' as const : 'value' as const }] }]),
-    { key: 'next', rank: 5, cells: [label('next'), { text: view.missionLine, tone: 'value' }, { text: `  ${view.missionCount}`, tone: 'dim' }] },
-    ...(view.journalLine === null ? [] : [{ key: 'log', rank: 4, cells: [label('log'), { text: view.journalLine, tone: 'dim' as const }] }]),
+    { key: 'next', rank: 5, cells: [label('goal'), { text: view.missionLine, tone: 'value' }, { text: `  ${view.missionCount} done`, tone: 'dim' }] },
+    ...(view.journalLine === null ? [] : [{ key: 'log', rank: 4, cells: [label('so far'), { text: view.journalLine, tone: 'dim' as const }] }]),
   ]
   const full = build(crewRows(view.crew))
   if (summary === null || full.length <= budget) return fitRows(full, budget)
@@ -166,6 +166,8 @@ export type StatsView = {
 const CONTEXT_CHART_ROWS = 3
 /** Room kept right of a chart for its note. */
 const CHART_NOTE = 12
+
+const chartWidth = (columns: number): number => Math.max(8, Math.min(40, columns - 2 - GUTTER - CHART_NOTE))
 
 const contextChart = (trail: readonly number[], width: number): readonly HudRow[] =>
   // One point is a figure, not a trend, and the gauge above already shows it.
@@ -221,7 +223,7 @@ const historyRows = (history: readonly TurnSample[], width: number): readonly Hu
 
 /** The Stats tab: the session meter, then charts over this session's turns. */
 export const statsRows = ({ meter, contextTrail, history }: StatsView, columns: number, budget: number): readonly HudRow[] => {
-  const width = Math.max(8, Math.min(40, columns - 2 - GUTTER - CHART_NOTE))
+  const width = chartWidth(columns)
   const rows = [
     ...meterRow(meter, columns, 'meter-model', 4),
     ...meterRow(meter, columns, 'meter-context', 9),
@@ -268,4 +270,43 @@ export const mochiRows = ({ stats, mood, energy, badges, missionsDone }: MochiVi
     { key: 'badges', rank: 6, cells: [label('badges'), ...pips(badges, ACHIEVEMENTS.length), { text: `  ${badges}/${ACHIEVEMENTS.length}`, tone: 'dim' }] },
     { key: 'goals', rank: 4, cells: [label('goals'), ...pips(missionsDone, MISSIONS.length), { text: `  ${missionsDone}/${MISSIONS.length} this session`, tone: 'dim' }] },
   ], budget)
+}
+
+/** A titled part of the overview; `about` says in plain words what its figures mean. */
+type Section = { readonly key: string; readonly title: string; readonly about: string; readonly rows: readonly HudRow[] }
+
+const sectionRows = ({ key, title, about, rows }: Section): readonly HudRow[] => [
+  { key: `${key}-gap`, rank: 0, cells: [{ text: ' ', tone: 'dim' }] },
+  { key: `${key}-title`, rank: 0, cells: [{ text: title, tone: 'strong' }, { text: `  ${about}`, tone: 'dim' }] },
+  ...rows,
+]
+
+/** Everything the Now tab draws from in a pane with room to spare. */
+export type OverviewView = {
+  readonly now: NowView
+  readonly stats: StatsView
+  readonly mochi: MochiView
+  /** How to reach the keys, or null while the pane already has them. */
+  readonly help: string | null
+}
+
+/**
+ * The Now tab in a tall pane: what is happening, then the other tabs' figures under plain titles,
+ * each part whole or not at all, so the space left is used and nothing is cut.
+ */
+export const overviewRows = ({ now, stats, mochi, help }: OverviewView, columns: number, budget: number): readonly HudRow[] => {
+  const all = Number.POSITIVE_INFINITY
+  const usage = statsRows({ ...stats, history: [] }, columns, all).filter(row => row.key !== 'meter-context' && row.key !== 'stats-empty')
+  const turns = historyRows(stats.history, chartWidth(columns))
+  const sections: readonly Section[] = [
+    { key: 'usage', title: 'Usage', about: 'what this chat uses', rows: usage },
+    { key: 'turns', title: 'Turns', about: 'one mark per reply, newest on the right', rows: turns },
+    // The goal line above already counts the goals.
+    { key: 'mochi', title: 'Mochi', about: 'grows as work gets done', rows: mochiRows(mochi, columns, all).filter(row => row.key !== 'goals') },
+    { key: 'help', title: 'Keys', about: help ?? '', rows: [] },
+  ].filter(section => section.rows.length > 0 || (section.key === 'help' && help !== null))
+  return sections.reduce<readonly HudRow[]>((rows, section) => {
+    const next = sectionRows(section)
+    return rows.length + next.length <= budget ? [...rows, ...next] : rows
+  }, nowRows(now, columns, budget))
 }

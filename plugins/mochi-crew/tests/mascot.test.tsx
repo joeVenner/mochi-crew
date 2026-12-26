@@ -388,7 +388,7 @@ describe('compact hud', () => {
     await statusShows(ui, 'Explorer')
     // What matters at a glance stays: whose turn it is, the mission, the small scene, the tabs.
     await statusShows(ui, 'Your turn')
-    await statusShows(ui, 'next')
+    await statusShows(ui, 'goal')
     expect((await ui.find({ type: 'Raster' }))?.props.rows).toBe(10)
     expect(await ui.find({ type: 'Button' })).toBeDefined()
     await ui.unmount()
@@ -830,7 +830,7 @@ describe('pane buttons', () => {
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props })
     const scene = (await ui.find({ type: 'Raster' }))?.props
     expect([scene?.columns, scene?.rows]).toEqual([64, 10])
-    await statusShows(ui, 'next')
+    await statusShows(ui, 'goal')
     await ui.press({ key: 'tab-mochi' })
     for (const text of ['level', 'mood', 'energy', 'streak', 'badges', 'goals']) await statusShows(ui, text)
     await ui.unmount()

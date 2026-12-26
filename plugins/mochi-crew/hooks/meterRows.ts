@@ -76,7 +76,7 @@ const contextRow = (measure: Measure, barWidth: number): MeterRow => {
     key: 'meter-context',
     cells: [
       { text: gutter('context'), tone: 'label' },
-      { text: `${column(percent === undefined ? '–' : String(Math.round(percent)), 3)}  `, tone: tone === 'alert' ? 'alert' : 'strong' },
+      { text: `${column(percent === undefined ? '–' : String(Math.round(percent)), 3)}${percent === undefined ? ' ' : '%'} `, tone: tone === 'alert' ? 'alert' : 'strong' },
       ...bar(percent ?? 0, barWidth, tone),
       ...(fraction === '' ? [] : [{ text: fraction, tone: 'dim' as const }]),
     ],
@@ -119,7 +119,7 @@ const limitsRow = (limits: readonly LimitWindow[], costNote: string, barWidth: n
     key: 'meter-limits',
     cells: [
       { text: gutter(windowLabel(fullest.kind)), tone: 'label' },
-      { text: `${column(String(Math.round(fullest.percentUsed)), 3)}  `, tone: tone === 'alert' ? 'alert' : 'strong' },
+      { text: `${column(String(Math.round(fullest.percentUsed)), 3)}% `, tone: tone === 'alert' ? 'alert' : 'strong' },
       ...bar(fullest.percentUsed, barWidth, tone),
       ...(note === '' ? [] : [{ text: `  ${note}`, tone: 'dim' as const }]),
     ],

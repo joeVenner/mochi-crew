@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- The now tab fills a tall pane: usage, turns and Mochi's figures follow under plain titles that say
+  what they mean, with a line on how to reach the keys.
+- Clearer labels: context and plan limits show a `%`, and `next` and `log` are now `goal` and `so far`.
+
 ## [1.10.0] - 2026-12-26
 
 ### Added

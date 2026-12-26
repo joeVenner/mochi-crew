@@ -19,7 +19,7 @@ import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
 import { gutter, ruleFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
-import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -2966,14 +2966,23 @@ export const register: Register = (on, options) => {
       </Text>
     )
 
-    /** Each tab reads only the state it draws, so a change to another tab's figures redraws nothing. */
+    // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
+    const readStatsView = async () =>
+      ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history) })
+    const readMochiView = async () => {
+      const wellbeing = careAt(await read($, care), now)
+      return {
+        stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
+        badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
+      }
+    }
     const drawTab = async () => {
       switch (tab) {
         case 'now': {
           const diary = await read($, journal)
           const done = await read($, missions)
           const focus = await read($, treeFocus)
-          return nowRows({
+          const view = {
             bug: liveBug,
             crew: onStage,
             meter: await readMeterView($, isWorking),
@@ -2982,21 +2991,18 @@ export const register: Register = (on, options) => {
             missionLine: missionLine(done, diary),
             missionCount: missionCount(done),
             journalLine: journalLine(diary),
-          }, columns, budget).map(hudRow)
+          }
+          // Beside the scene the pane stays short, so the conversation keeps its rows.
+          if (beside !== null) return nowRows(view, columns, budget).map(hudRow)
+          const help = isTerminal && !e.props.isFocused ? 'ctrl+x then tab, then the key shown' : null
+          return overviewRows({ now: view, stats: await readStatsView(), mochi: await readMochiView(), help }, columns, budget).map(hudRow)
         }
         case 'stats':
-          return statsRows({
-            meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history),
-          }, columns, budget).map(hudRow)
+          return statsRows(await readStatsView(), columns, budget).map(hudRow)
         case 'files':
           return [await drawTree()]
-        case 'mochi': {
-          const wellbeing = careAt(await read($, care), now)
-          return mochiRows({
-            stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
-            badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
-          }, columns, budget).map(hudRow)
-        }
+        case 'mochi':
+          return mochiRows(await readMochiView(), columns, budget).map(hudRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.

@@ -117,24 +117,27 @@ session so far.
 
 ```
 EXP     Explorer · look notes.md
-context  62  ━━━━━━━━━━━━━━━━  620k/1M
+context  62% ━━━━━━━━━━━━━━━━  620k/1M
 files   editing hooks/register.tsx
-next    Ship 3 turns (1/3)  1/4
-log     3 files · 5 turns · 4m 12s working
+goal    Ship 3 turns (1/3)  1/4 done
+so far  3 files · 5 turns · 4m 12s working
 ```
+
+In a tall pane this tab goes on with the other figures under plain titles: Usage, Turns and Mochi, and
+how to reach the keys.
 
 **`2` stats**: the [session meter](#session-meter) with charts over this session's turns.
 
 ```
 model   opus 5.5  plan
-context  62  ━━━━━━━━━━━━━━━━  620k/1M
+context  62% ━━━━━━━━━━━━━━━━  620k/1M
 trend          ▁▅      of 100%
              ▂▅██  ▃▇
         ▁▂▃▅▇████▅▇██
 cache   91%  warm 4m more
 input   ████████████████▒░
         █ cached ▒ stored ░ new
-5h       34  ━━━━━━━━━━━━━━━━  7d 12%
+5h       34% ━━━━━━━━━━━━━━━━  7d 12%
 turns   ▁▂▁▄▇▁▃▂▁▅▃  avg 59s
 edits   ▁▁▂▁▃▄▁▅▆▁▇  37 total
 results □■■□■×□■–□■  5 shipped
@@ -187,7 +190,7 @@ Claude's first reply.
 | Row | Meaning |
 |---|---|
 | `model   opus 5.5  plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
-| `context  62  ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
+| `context  62% ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
 | `cache   91%  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
 | `5h  34  ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
 | `cost    $4.12 est` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate |

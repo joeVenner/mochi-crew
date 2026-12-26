@@ -32,7 +32,7 @@ describe('meter rows', () => {
     const rows = meterRows(view(), BAR)
     expect(rows.map(row => row.key)).toEqual(['meter-model', 'meter-context', 'meter-cache', 'meter-cost'])
     expect(textOf(rows[0])).toBe('model   opus 5.5  api key')
-    expect(textOf(rows[1])).toBe(`context  62  ${BAR_GLYPH.repeat(BAR)}  620k/1M`)
+    expect(textOf(rows[1])).toBe(`context  62% ${BAR_GLYPH.repeat(BAR)}  620k/1M`)
     expect(textOf(rows[2])).toBe('cache   91%  idle 2m')
     expect(textOf(rows[3])).toBe('cost    $4.12 est')
   })
@@ -41,7 +41,7 @@ describe('meter rows', () => {
     const limits = [{ kind: 'five_hour', percentUsed: 34 }, { kind: 'seven_day', percentUsed: 61 }]
     const rows = meterRows(view({ provider: 'subscription', measure: measure({ limits }) }), BAR)
     expect(rows.map(row => row.key)).toEqual(['meter-model', 'meter-context', 'meter-cache', 'meter-limits'])
-    expect(textOf(rowNamed(rows, 'meter-limits'))).toBe(`7d       61  ${BAR_GLYPH.repeat(BAR)}  5h 34%`)
+    expect(textOf(rowNamed(rows, 'meter-limits'))).toBe(`7d       61% ${BAR_GLYPH.repeat(BAR)}  5h 34%`)
     expect(textOf(rows[0])).toBe('model   opus 5.5  plan')
     expect(rows.some(row => textOf(row).includes('$'))).toBe(false)
   })
