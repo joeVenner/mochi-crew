@@ -388,7 +388,7 @@ describe('compact hud', () => {
     await statusShows(ui, 'Explorer')
     // What matters at a glance stays: whose turn it is, the mission, the small scene, the tabs.
     await statusShows(ui, 'Your turn')
-    await statusShows(ui, 'next')
+    await statusShows(ui, 'goal')
     expect((await ui.find({ type: 'Raster' }))?.props.rows).toBe(10)
     expect(await ui.find({ type: 'Button' })).toBeDefined()
     await ui.unmount()
@@ -830,10 +830,95 @@ describe('pane buttons', () => {
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props })
     const scene = (await ui.find({ type: 'Raster' }))?.props
     expect([scene?.columns, scene?.rows]).toEqual([64, 10])
-    await statusShows(ui, 'next')
+    await statusShows(ui, 'goal')
     await ui.press({ key: 'tab-mochi' })
     for (const text of ['level', 'mood', 'energy', 'streak', 'badges', 'goals']) await statusShows(ui, text)
     await ui.unmount()
+  })
+
+  test('the overview stays out of a pane above the prompt, narrow or with the scene hidden', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const mount = (placement: 'inline' | 'dock', bodyColumns: number) =>
+      $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, placement, bodyColumns, scroll: { offset: 0, bodyRows: 60 } } })
+    const hasOverview = async (ui: { find: (q: { type: string; text: string }) => Promise<unknown> }) => (await ui.find({ type: 'Text', text: 'grows as work gets done' })) !== undefined
+    const docked = await mount('dock', 60)
+    expect(await hasOverview(docked)).toBe(true)
+    await docked.unmount()
+    const narrow = await mount('inline', 78)
+    expect(await hasOverview(narrow)).toBe(false)
+    await narrow.unmount()
+    await $.command.run(mascotCommand('scene off'))
+    const hidden = await mount('inline', 200)
+    expect(await hasOverview(hidden)).toBe(false)
+    await hidden.unmount()
+  })
+
+  test('drawing the session on another surface does not stop the terminal animation', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    let paints = 0
+    on('ui.blit', () => {
+      paints += 1
+      return { value: {} }
+    })
+    const terminal = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    const desktop = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: PANE_PROPS })
+    const before = paints
+    await clock.advance(2000)
+    expect(paints).toBeGreaterThan(before)
+    await desktop.unmount()
+    await terminal.unmount()
+  })
+
+  test('once the terminal pane is gone, another surface still sees a finished edit fade', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    on('tool.call', { tool: 'Edit' }, () => ({ result: {} as never, text: 'edited' }))
+    on('ui.blit', () => ({ value: { deny: 'no such pane' } }))
+    const terminal = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    await terminal.unmount()
+    const desktop = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: PANE_PROPS })
+    await clock.advance(4000)
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' })
+    await statusShows(desktop, 'done')
+    await clock.advance(7000)
+    await statusShows(desktop, 'idle')
+    await desktop.unmount()
+  })
+
+  test('a pane drawn again while an old paint is being refused keeps its animation', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    let paints = 0
+    let refusals = 0
+    let isOpen = true
+    const mount = () => $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    let reopened: Awaited<ReturnType<typeof mount>> | undefined
+    on('ui.blit', async () => {
+      if (isOpen) {
+        paints += 1
+        return { value: {} }
+      }
+      refusals += 1
+      // The sixth refusal is the one that gives the pane up.
+      if (refusals === 6) {
+        isOpen = true
+        reopened = await mount()
+      }
+      return { value: { deny: 'no such pane' } }
+    })
+    const closed = await mount()
+    // A speech bubble redraws the pane when it fades, which would hide a frozen scene.
+    await clock.advance(20_000)
+    await closed.unmount()
+    isOpen = false
+    await clock.advance(5000)
+    expect(reopened).toBeDefined()
+    const before = paints
+    await clock.advance(3000)
+    expect(paints).toBeGreaterThan(before)
+    await reopened?.unmount()
   })
 
   test('with the scene hidden, a finished edit still fades from the status line', async ($, on) => {

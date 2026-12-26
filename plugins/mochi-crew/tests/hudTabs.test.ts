@@ -7,7 +7,7 @@ import { EMPTY_CACHE } from '../hooks/meter'
 import type { MeterView } from '../hooks/meterRows'
 import { MISSIONS } from '../hooks/missions'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, SCENE_SETTINGS, isHudTab, isSceneSetting, nextSceneSetting } from '../hooks/hudSettings'
-import { BESIDE_GAP, fitRows, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from '../hooks/hudTabs'
+import { BESIDE_GAP, fitRows, mochiRows, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from '../hooks/hudTabs'
 import type { HudRow, NowView, StatsView } from '../hooks/hudTabs'
 import { SCENE_ROWS } from '../hooks/sprite'
 
@@ -28,7 +28,7 @@ const meter = (over: Partial<MeterView> = {}): MeterView => ({
 })
 const sample = (edits: number): TurnSample => ({ outcome: 'answer', durationMs: 1000, edits })
 const stats = (over: Partial<StatsView> = {}): StatsView => ({
-  meter: meter(), contextTrail: [10, 40, 90], history: [sample(2), sample(0)], ...over,
+  meter: meter(), contextTrail: [10, 40, 90], history: [sample(2), sample(0)], totals: { turns: 2, edits: 2, shipped: 1, workingMs: 2000 }, ...over,
 })
 const now = (over: Partial<NowView> = {}): NowView => ({
   bug: { command: 'npm test', checks: ['npm test'], spawnedAt: 0 },
@@ -207,5 +207,43 @@ describe('mochiRows', () => {
   test('stays within every budget, level kept last', async () => {
     for (const budget of BUDGETS) expect(mochiRows(mochi, 40, budget).length).toBeLessThanOrEqual(budget)
     expect(keysOf(mochiRows(mochi, 40, 1))).toEqual(['level'])
+  })
+})
+
+describe('overviewRows', () => {
+  const view = { now: now(), stats: stats(), mochi, help: 'press a key' }
+
+  test('a tall pane shows every part under a plain title, each key once', async () => {
+    const rows = overviewRows(view, 60, 60)
+    const titles = rows.filter(r => r.key.endsWith('-title')).map(r => r.cells[0]?.text)
+    expect(titles).toEqual(['Usage', 'Turns', 'Mochi', 'Keys'])
+    expect(new Set(keysOf(rows)).size).toBe(rows.length)
+    expect(keysOf(rows).filter(key => key === 'meter-context')).toHaveLength(1)
+  })
+
+  test('a part goes whole or not at all, and no budget is exceeded', async () => {
+    const whole = overviewRows(view, 60, 60)
+    for (let budget = 1; budget <= 60; budget += 1) {
+      const rows = overviewRows(view, 60, budget)
+      expect(rows.length).toBeLessThanOrEqual(budget)
+      const keys = keysOf(rows)
+      if (keys.includes('mochi-title')) expect(keys).toContain('badges')
+      if (keys.includes('turns-title')) expect(keys).toContain('results')
+      expect(keys.filter(key => !keysOf(whole).includes(key) && key !== 'crew')).toEqual([])
+    }
+  })
+
+  test('a taller pane only ever adds parts, and the trend evicts none', async () => {
+    const titles = (contextTrail: readonly number[], budget: number) =>
+      keysOf(overviewRows({ ...view, stats: stats({ contextTrail }) }, 60, budget)).filter(key => key.endsWith('-title'))
+    for (let budget = 1; budget < 60; budget += 1) {
+      expect(titles([10, 40], budget + 1).slice(0, titles([10, 40], budget).length)).toEqual(titles([10, 40], budget))
+      expect(titles([10, 40], budget)).toEqual(titles([10], budget))
+    }
+  })
+
+  test('parts with nothing to say, and the key help of a focused pane, are left out', async () => {
+    const quiet = { ...view, stats: stats({ meter: meter({ measure: null, cache: { turns: 0, read: 0, write: 0, uncached: 0, output: 0 } }), contextTrail: [], history: [] }), help: null }
+    expect(overviewRows(quiet, 60, 60).filter(r => r.key.endsWith('-title')).map(r => r.key)).toEqual(['mochi-title'])
   })
 })

@@ -19,7 +19,7 @@ import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
 import { gutter, ruleFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
-import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -443,9 +443,12 @@ const step = async ($: EngineInterface): Promise<void> => {
   }
   paintedCells = ''
   blitRefusals += 1
-  // A run of refusals means the pane is closed or not on a terminal. Keep ticking while
-  // workers are on stage so they can still leave; otherwise stop until the next draw restarts it.
-  if (blitRefusals >= MAX_BLIT_REFUSALS && crew.length === 0) stopTicker()
+  // A run of refusals means the terminal's pane is closed: there is no scene until it draws again,
+  // and the next steps run only while something is fading or a worker is leaving.
+  if (blitRefusals < MAX_BLIT_REFUSALS) return
+  blitRefusals = 0
+  sceneSize = null
+  isTreePulsing = false
 }
 
 /** Scores a finished edit off the tool call's path; its failures are logged, never surfaced. */
@@ -2902,7 +2905,7 @@ export const register: Register = (on, options) => {
       const rows = sessionTreeRows({ snapshot, focus, touched: touchedFiles, toggles: await read($, treeToggles), worktreeToggles: await read($, treeWorktreeToggles) })
       const shown = windowRows(rows, anchorOf(rows, touchedFiles, focus), budget - 1)
       // The ticker drives the pulse, and it rests without a scene: the mark then stays lit.
-      isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
+      if (isTerminal) isTreePulsing = scene !== null && isWorking && shown.rows.some(row => row.tone === 'active')
       return (
         <Box flexDirection="column" alignItems="flex-start">
           <Text wrap="truncate-end">
@@ -2921,7 +2924,7 @@ export const register: Register = (on, options) => {
       const parts = rowParts(row, inner)
       const workerColor = row.workerId === undefined ? undefined : hatOf(row.workerId).text
       const isActive = row.tone === 'active'
-      const isPulseLit = !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
+      const isPulseLit = scene === null || !isTreePulsing || Math.floor(tick / TREE_PULSE_TICKS) % 2 === 0
       const glyphColor = isActive ? (isPulseLit ? ACCENT : TRACK) : workerColor
       const nameColor = isActive ? ACCENT : workerColor
       const isDim = row.tone === 'dim'
@@ -2966,41 +2969,47 @@ export const register: Register = (on, options) => {
       </Text>
     )
 
-    /** Each tab reads only the state it draws, so a change to another tab's figures redraws nothing. */
+    // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
+    const readStatsView = async () =>
+      ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history), totals: await read($, journal) })
+    const readMochiView = async () => {
+      const wellbeing = careAt(await read($, care), now)
+      return {
+        stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
+        badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
+      }
+    }
     const drawTab = async () => {
       switch (tab) {
         case 'now': {
           const diary = await read($, journal)
           const done = await read($, missions)
           const focus = await read($, treeFocus)
-          return nowRows({
+          const view = {
             bug: liveBug,
             crew: onStage,
             meter: await readMeterView($, isWorking),
-            filesLine: treeLine(focus, await read($, treeTouched)),
+            filesLine: isTreeShown ? treeLine(focus, await read($, treeTouched)) : null,
             isFileLive: focus !== null,
             missionLine: missionLine(done, diary),
             missionCount: missionCount(done),
             journalLine: journalLine(diary),
-          }, columns, budget).map(hudRow)
+          }
+          // Above the prompt every row comes out of the conversation, so the pane stays short there.
+          if (e.props.placement === 'inline' || e.props.placement === 'widget') return nowRows(view, columns, budget).map(hudRow)
+          const help = isTerminal && !e.props.isFocused ? 'ctrl+x then tab, then the key shown' : null
+          return overviewRows({ now: view, stats: await readStatsView(), mochi: await readMochiView(), help }, columns, budget).map(hudRow)
         }
         case 'stats':
-          return statsRows({
-            meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history),
-          }, columns, budget).map(hudRow)
+          return statsRows(await readStatsView(), columns, budget).map(hudRow)
         case 'files':
           return [await drawTree()]
-        case 'mochi': {
-          const wellbeing = careAt(await read($, care), now)
-          return mochiRows({
-            stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
-            badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
-          }, columns, budget).map(hudRow)
-        }
+        case 'mochi':
+          return mochiRows(await readMochiView(), columns, budget).map(hudRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.
-    isTreePulsing = false
+    if (isTerminal) isTreePulsing = false
     const body = await drawTab()
 
     // One status line. A bug still wins over a quiz; with no quiz, whose turn it is comes first
@@ -3038,7 +3047,12 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    sceneSize = scene
+    // The ticker paints the terminal's scene; another surface showing the session must not stop it.
+    if (isTerminal) {
+      sceneSize = scene
+      // Refusals of the pane before this draw say nothing about the new one.
+      blitRefusals = 0
+    }
     if (scene === null) {
       // No ticker runs without a scene, so time-based text gets a slow beat of its own.
       hudRefresh ??= $.clock.every(HUD_REFRESH_MS, () => {

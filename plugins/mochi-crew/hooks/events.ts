@@ -1,5 +1,5 @@
 import type { Bug, Quip } from '../types'
-import { provesFixed } from './checks'
+import { isSameFailure, provesFixed } from './checks'
 
 /** How long the squash burst plays before the bug is gone for good. */
 export const SQUASH_MS = 1200
@@ -15,7 +15,7 @@ export const BUG_STALE_MS = 10 * 60_000
  */
 export const spawnBug = (bug: Bug | null, failed: Pick<Bug, 'command' | 'checks'>, now: number): Bug => {
   if (bug === null || bug.squashedAt !== undefined) return { ...failed, spawnedAt: now }
-  return bug.checks.some(check => failed.checks.includes(check)) ? { ...bug, lastFailedAt: now } : bug
+  return isSameFailure(bug.checks, failed.checks) ? { ...bug, lastFailedAt: now } : bug
 }
 
 /** A command that passes squashes a live bug it proves fixed; anything else returns the same bug. */

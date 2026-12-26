@@ -7,6 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-26
+
+### Changed
+
+- The now tab fills a tall pane: usage, turns and Mochi's figures follow under plain titles that say
+  what they mean, with a line on how to reach the keys.
+- Clearer labels: context and plan limits show a `%`, and `next` and `log` are now `goal` and `so far`.
+
+### Fixed
+
+- A bug is squashed only by the same command on the same target, or on everything: `pytest b.py` no
+  longer fixes a failed `pytest a.py`. A command ending in a blank line counts, and `psql -h db` is no
+  longer mistaken for a call for help.
+- Edit and shipped totals no longer shrink after 60 turns.
+- Turning the file tree off hides the `files` line in the now tab again.
+- Showing the session on a second surface, or reopening the pane at the wrong moment, no longer
+  freezes Mochi in the terminal.
+
 ## [1.10.0] - 2026-12-26
 
 ### Added
