@@ -40,8 +40,19 @@ const fingerprint = (text: string): string => {
 
 /** Actions whose arguments only word or address them: a retry with a new message is still the retry. */
 const UNTARGETED_ACTIONS: ReadonlySet<string> = new Set(['git push', 'git commit', 'gh pr create'])
-/** Options that change how a run goes, never what it covers. Any other option's value may narrow it. */
-const NEUTRAL_OPTIONS: ReadonlySet<string> = new Set(['-n', '-j', '--maxfail', '--reporter', '--tb', '--color', '--max-warnings'])
+/** Options that always take a value, one that changes how a run is shown, never what it covers. */
+const STYLE_OPTIONS: ReadonlySet<string> = new Set(['--reporter', '--tb'])
+/**
+ * Options that are neutral only with a count or a mode: `-n 4` is pytest's workers but `-n staging`
+ * a kubectl namespace, and the word after eslint's bare `--color` is a file.
+ */
+const COUNT_OPTIONS: ReadonlySet<string> = new Set(['-n', '-j', '--maxfail', '--color', '--max-warnings'])
+const COUNT_OR_MODE = /^(?:\d+|auto|always|never)$/
+
+/** Whether an option with this value leaves what a run covers alone; any option not known here may narrow it. */
+const isNeutral = (option: string, value: string): boolean =>
+  STYLE_OPTIONS.has(option) || (COUNT_OPTIONS.has(option) && COUNT_OR_MODE.test(value))
+
 /** The word for "everything here"; to Go, `.` is one package. */
 const EVERYTHING = /^\.\/?$/
 const GO_EVERYTHING = './...'
@@ -57,11 +68,9 @@ const exactly = (name: string, args: string): string => `${name}\t#${fingerprint
 const targetsOf = (program: string, args: readonly string[]): readonly string[] =>
   args.filter((word, index) => {
     if (word === 'run' || (program === 'go' ? word === GO_EVERYTHING : EVERYTHING.test(word))) return false
-    const [option = ''] = word.split('=')
-    if (word.startsWith('-')) return word.includes('=') && !NEUTRAL_OPTIONS.has(option)
-    const previous = args[index - 1] ?? ''
-    // `-n 4` is a count to pytest, but `-n staging` a namespace to kubectl.
-    return !NEUTRAL_OPTIONS.has(previous) || (previous === '-n' && !/^(?:\d+|auto)$/.test(word))
+    const equals = word.indexOf('=')
+    if (word.startsWith('-')) return equals > 0 && !isNeutral(word.slice(0, equals), word.slice(equals + 1))
+    return !isNeutral(args[index - 1] ?? '', word)
   })
 
 const aimed = (name: string, targets: readonly string[]): string => (targets.length === 0 ? name : exactly(name, targets.join(' ')))
