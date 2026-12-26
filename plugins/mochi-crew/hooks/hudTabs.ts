@@ -1,14 +1,15 @@
-import type { Bug, CrewStats, SceneSetting, TurnSample, Worker } from '../types'
+import type { Bug, CrewStats, SceneSetting, TouchedFile, TreeFocus, TurnSample, Worker } from '../types'
 import { ACHIEVEMENTS } from './achievements'
 import type { HudCell } from './charts'
 import { percentColumns, pips, resultStrip, shareBar, sparkline } from './charts'
 import { MAX_VISIBLE_WORKERS } from './crew'
 import { levelOf } from './game'
 import { BAR_GLYPH, GUTTER, barCells, barWidthFor, column, comboBadge, crewSummary, gutter, vitalNote } from './hud'
-import { workerNote } from './mascot'
-import { hitRatio, isCacheUnreported } from './meter'
+import { safeText } from './fileTree'
+import { fileName, workerNote } from './mascot'
+import { hitRatio, isCacheUnreported, windowLabel } from './meter'
 import type { MeterView } from './meterRows'
-import { CONTEXT_ALERT_PERCENT, meterRows } from './meterRows'
+import { CONTEXT_ALERT_PERCENT, LIMIT_ALERT_PERCENT, meterRows } from './meterRows'
 import { MISSIONS } from './missions'
 import { ROLE_INFO, roleFor } from './roles'
 import { SCENE_ROWS } from './sprite'
@@ -168,14 +169,15 @@ export type StatsView = {
 }
 
 const CONTEXT_CHART_ROWS = 3
+/** A chart of fewer points than this reads as a glitch, not a trend. */
+const MIN_CHART_POINTS = 5
 /** Room kept right of a chart for its note. */
 const CHART_NOTE = 12
 
 const chartWidth = (columns: number): number => Math.max(8, Math.min(40, columns - 2 - GUTTER - CHART_NOTE))
 
 const contextChart = (trail: readonly number[], width: number): readonly HudRow[] =>
-  // One point is a figure, not a trend, and the gauge above already shows it.
-  trail.length < 2 ? [] : percentColumns(trail, width, CONTEXT_CHART_ROWS, CONTEXT_ALERT_PERCENT).map((cells, index) => ({
+  trail.length < MIN_CHART_POINTS ? [] : percentColumns(trail, width, CONTEXT_CHART_ROWS, CONTEXT_ALERT_PERCENT).map((cells, index) => ({
     key: `context-chart-${index}`,
     rank: 3,
     cells: [label(index === 0 ? 'trend' : ''), ...cells, ...(index === 0 ? [{ text: '  of 100%', tone: 'dim' as const }] : [])],
@@ -186,9 +188,9 @@ const cacheMix = (view: MeterView, width: number): readonly HudRow[] => {
   const ratio = hitRatio(view.cache)
   if (ratio === null || isCacheUnreported(view.cache)) return []
   const bar = shareBar([
-    { value: read, glyph: '█', tone: 'accent' },
-    { value: write, glyph: '▒', tone: 'accent' },
-    { value: uncached, glyph: '░', tone: 'dim' },
+    { value: read, glyph: '━', tone: 'accent' },
+    { value: write, glyph: '╍', tone: 'accent' },
+    { value: uncached, glyph: '─', tone: 'dim' },
   ], width)
   return [
     { key: 'cache-mix', rank: 5, cells: [label('input'), ...bar] },
@@ -196,9 +198,9 @@ const cacheMix = (view: MeterView, width: number): readonly HudRow[] => {
       key: 'cache-legend',
       rank: 5,
       cells: [
-        { text: `${gutter('')}█`, tone: 'accent' }, { text: ' cached ', tone: 'dim' },
-        { text: '▒', tone: 'accent' }, { text: ' stored ', tone: 'dim' },
-        { text: '░ new', tone: 'dim' },
+        { text: `${gutter('')}━`, tone: 'accent' }, { text: ' cached  ', tone: 'dim' },
+        { text: '╍', tone: 'accent' }, { text: ' stored  ', tone: 'dim' },
+        { text: '─ new', tone: 'dim' },
       ],
     },
   ]
@@ -209,9 +211,11 @@ const historyRows = (history: readonly TurnSample[], totals: SessionTotals, widt
   const durations = history.map(sample => sample.durationMs)
   const average = totals.workingMs / Math.max(1, totals.turns)
   const edits = history.map(sample => sample.edits)
+  const chart = (values: readonly number[], note: string): readonly HudCell[] =>
+    values.length < MIN_CHART_POINTS ? [{ text: note, tone: 'value' }] : [...sparkline(values, width), { text: `  ${note}`, tone: 'dim' }]
   return [
-    { key: 'turns', rank: 6, cells: [label('turns'), ...sparkline(durations, width), { text: `  avg ${formatDuration(average)}`, tone: 'dim' }] },
-    { key: 'edits', rank: 4, cells: [label('edits'), ...sparkline(edits, width), { text: `  ${totals.edits} total`, tone: 'dim' }] },
+    { key: 'turns', rank: 6, cells: [label('turns'), ...chart(durations, `avg ${formatDuration(average)}`)] },
+    { key: 'edits', rank: 4, cells: [label('edits'), ...chart(edits, `${totals.edits} total`)] },
     {
       key: 'results',
       rank: 6,
@@ -223,6 +227,10 @@ const historyRows = (history: readonly TurnSample[], totals: SessionTotals, widt
     },
   ]
 }
+
+const TURN_KEYS: ReadonlySet<string> = new Set(['turns', 'edits', 'results'])
+
+const blank = (key: string): HudRow => ({ key, rank: 0, cells: [{ text: ' ', tone: 'dim' }] })
 
 /** The Stats tab: the session meter, then charts over this session's turns. */
 export const statsRows = ({ meter, contextTrail, history, totals }: StatsView, columns: number, budget: number): readonly HudRow[] => {
@@ -243,6 +251,8 @@ export const statsRows = ({ meter, contextTrail, history, totals }: StatsView, c
     const count = (list: readonly HudRow[]) => list.filter(row => row.key.startsWith(prefix)).length
     return count(kept) < count(rows)
   }
+  const [figures, turns] = [rows.filter(row => !TURN_KEYS.has(row.key)), rows.filter(row => TURN_KEYS.has(row.key))]
+  if (figures.length > 0 && turns.length > 0 && rows.length < budget) return [...figures, blank('stats-gap'), ...turns]
   const kept = fitRows(rows, budget)
   const cut = ['context-chart-', 'cache-'].filter(prefix => isCut(kept, prefix))
   return kept.filter(row => !cut.some(prefix => row.key.startsWith(prefix)))
@@ -275,46 +285,92 @@ export const mochiRows = ({ stats, mood, energy, badges, missionsDone }: MochiVi
   ], budget)
 }
 
-/** A titled part of the overview; `about` says in plain words what its figures mean. */
-type Section = { readonly key: string; readonly title: string; readonly about: string; readonly rows: readonly HudRow[] }
+/** A file changed this session, as the overview lists it. */
+export type ChangedFile = { readonly name: string; readonly folder: string; readonly isLive: boolean }
 
-const sectionRows = ({ key, title, about, rows }: Section): readonly HudRow[] => [
-  { key: `${key}-gap`, rank: 0, cells: [{ text: ' ', tone: 'dim' }] },
-  { key: `${key}-title`, rank: 0, cells: [{ text: title, tone: 'strong' }, { text: `  ${about}`, tone: 'dim' }] },
-  ...rows,
-]
+/** The session's changed files for the overview, newest first, each once; the one being edited now is live. */
+export const changedFiles = (touched: readonly TouchedFile[], focus: TreeFocus | null): readonly ChangedFile[] => {
+  const seen = new Set<string>()
+  return [...touched].reverse().flatMap(({ path, worktree }): readonly ChangedFile[] => {
+    const id = `${worktree ?? ''}|${path}`
+    if (seen.has(id)) return []
+    seen.add(id)
+    const name = fileName(path)
+    return [{
+      name: safeText(name),
+      folder: safeText(path.slice(0, Math.max(0, path.length - name.length - 1))),
+      isLive: focus !== null && focus.kind === 'edit' && focus.path === path && focus.worktree === worktree,
+    }]
+  })
+}
+
+/** Files the overview names; the rest are counted. */
+const MAX_LISTED_FILES = 5
 
 /** Everything the Now tab draws from in a pane with room to spare. */
 export type OverviewView = {
   readonly now: NowView
-  readonly stats: StatsView
+  /** Changed files, newest first. */
+  readonly files: readonly ChangedFile[]
   readonly mochi: MochiView
   /** How to reach the keys, or null while the pane already has them. */
   readonly help: string | null
 }
 
+/** Every plan window as a gauge of its own, all lined up under the context's. */
+const limitRows = ({ measure }: MeterView, columns: number): readonly HudRow[] =>
+  (measure?.limits ?? []).map(({ kind, percentUsed }) => {
+    const isHigh = percentUsed >= LIMIT_ALERT_PERCENT
+    const { filled, empty } = barCells(percentUsed / 100, gaugeWidth(columns))
+    return {
+      key: `limit-${kind}`,
+      rank: 6,
+      cells: [
+        label(windowLabel(kind)),
+        { text: `${column(String(Math.round(percentUsed)), 3)}% `, tone: isHigh ? 'alert' : 'strong' },
+        ...(filled > 0 ? [{ text: BAR_GLYPH.repeat(filled), tone: isHigh ? 'alert' as const : 'accent' as const }] : []),
+        ...(empty > 0 ? [{ text: BAR_GLYPH.repeat(empty), tone: 'track' as const }] : []),
+      ],
+    }
+  })
+
+const fileRows = (files: readonly ChangedFile[]): readonly HudRow[] => [
+  ...files.slice(0, MAX_LISTED_FILES).map(({ name, folder, isLive }, index): HudRow => ({
+    key: `file-${index}`,
+    rank: 5,
+    cells: [label(index === 0 ? 'changed' : ''), { text: name, tone: isLive ? 'accent' : 'value' }, { text: folder === '' ? '' : `  ${folder}`, tone: 'dim' }],
+  })),
+  ...(files.length > MAX_LISTED_FILES ? [{ key: 'file-more', rank: 5, cells: [label(''), { text: `and ${files.length - MAX_LISTED_FILES} more`, tone: 'dim' as const }] }] : []),
+]
+
+/** Mochi in one line, and a second one only when it needs you. */
+const mochiSummary = ({ stats, mood, energy }: MochiView, columns: number): readonly HudRow[] => {
+  const { level, intoLevel, needed } = levelOf(stats.xp)
+  const low = [...(vitalNote(mood) === '' ? [] : ['mood']), ...(vitalNote(energy) === '' ? [] : ['energy'])]
+  return [
+    { key: 'level', rank: 3, cells: gauge('level', level, intoLevel / needed, gaugeWidth(columns), { text: `  ${intoLevel}/${needed}`, tone: 'dim' }) },
+    ...(low.length === 0 ? [] : [{ key: 'care', rank: 3, cells: [label(''), { text: `Mochi is low on ${low.join(' and ')}: 4 to pet and feed`, tone: 'dim' as const }] }]),
+  ]
+}
+
 /**
- * The Now tab in a tall pane: what is happening, then the other tabs' figures under plain titles,
- * each part whole or not at all. Parts give way from the last one up, and the trend chart takes
- * only rows nothing else wants, so what shows never swaps around as figures arrive.
+ * The Now tab in a tall pane: a few short groups with air between them, in one style of bar. The
+ * charts stay in the Stats tab. Each group shows whole or not at all, and gives way from the last
+ * one up, so what shows never swaps around as figures arrive.
  */
-export const overviewRows = ({ now, stats, mochi, help }: OverviewView, columns: number, budget: number): readonly HudRow[] => {
-  const all = Number.POSITIVE_INFINITY
-  const usage = statsRows({ ...stats, history: [] }, columns, all).filter(row => row.key !== 'meter-context' && row.key !== 'stats-empty')
-  const turns = historyRows(stats.history, stats.totals, chartWidth(columns))
-  const sections: readonly Section[] = [
-    { key: 'usage', title: 'Usage', about: 'what this chat uses', rows: usage },
-    { key: 'turns', title: 'Turns', about: 'one mark per reply, newest on the right', rows: turns },
-    // The goal line above already counts the goals.
-    { key: 'mochi', title: 'Mochi', about: 'grows as work gets done', rows: mochiRows(mochi, columns, all).filter(row => row.key !== 'goals') },
-    { key: 'help', title: 'Keys', about: help ?? '', rows: [] },
-  ].filter(section => section.rows.length > 0 || (section.key === 'help' && help !== null))
-  const isTrend = (row: HudRow): boolean => row.key.startsWith('context-chart-')
-  const rows = [...nowRows(now, columns, budget)]
-  for (const section of sections) {
-    const next = sectionRows(section)
-    if ([...rows, ...next].filter(row => !isTrend(row)).length > budget) break
-    rows.push(...next)
-  }
-  return rows.length <= budget ? rows : rows.filter(row => !isTrend(row))
+export const overviewRows = ({ now, files, mochi, help }: OverviewView, columns: number, budget: number): readonly HudRow[] => {
+  const core = nowRows({ ...now, filesLine: files.length === 0 ? now.filesLine : null }, columns, Number.POSITIVE_INFINITY)
+  const isSession = (row: HudRow): boolean => row.key === 'next' || row.key === 'log'
+  const groups: readonly (readonly HudRow[])[] = [
+    [...core.filter(row => !isSession(row)), ...limitRows(now.meter, columns), ...meterRow(now.meter, columns, 'meter-cost', 6)],
+    core.filter(isSession),
+    fileRows(files),
+    mochiSummary(mochi, columns),
+    help === null ? [] : [{ key: 'help', rank: 1, cells: [{ text: help, tone: 'dim' as const }] }],
+  ].filter(group => group.length > 0)
+  const spaced = (count: number): readonly HudRow[] =>
+    groups.slice(0, count).flatMap((group, index) => (index === 0 ? group : [blank(`gap-${index}`), ...group]))
+  const fitting = groups.map((_, index) => index + 1).filter(count => spaced(count).length <= budget).at(-1) ?? 0
+  // Without room for both the figures and the session, the short pane's own order decides.
+  return fitting < 2 ? nowRows(now, columns, budget) : spaced(fitting)
 }

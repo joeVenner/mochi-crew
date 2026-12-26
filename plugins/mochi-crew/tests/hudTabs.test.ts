@@ -7,7 +7,7 @@ import { EMPTY_CACHE } from '../hooks/meter'
 import type { MeterView } from '../hooks/meterRows'
 import { MISSIONS } from '../hooks/missions'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, SCENE_SETTINGS, isHudTab, isSceneSetting, nextSceneSetting } from '../hooks/hudSettings'
-import { BESIDE_GAP, fitRows, mochiRows, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from '../hooks/hudTabs'
+import { BESIDE_GAP, fitRows, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from '../hooks/hudTabs'
 import type { HudRow, NowView, StatsView } from '../hooks/hudTabs'
 import { SCENE_ROWS } from '../hooks/sprite'
 
@@ -28,7 +28,7 @@ const meter = (over: Partial<MeterView> = {}): MeterView => ({
 })
 const sample = (edits: number): TurnSample => ({ outcome: 'answer', durationMs: 1000, edits })
 const stats = (over: Partial<StatsView> = {}): StatsView => ({
-  meter: meter(), contextTrail: [10, 40, 90], history: [sample(2), sample(0)], totals: { turns: 2, edits: 2, shipped: 1, workingMs: 2000 }, ...over,
+  meter: meter(), contextTrail: [10, 20, 40, 60, 90], history: [sample(2), sample(0)], totals: { turns: 2, edits: 2, shipped: 1, workingMs: 2000 }, ...over,
 })
 const now = (over: Partial<NowView> = {}): NowView => ({
   bug: { command: 'npm test', checks: ['npm test'], spawnedAt: 0 },
@@ -160,8 +160,8 @@ describe('statsRows', () => {
     expect(keysOf(statsRows(empty, 60, 10))).toEqual(['stats-empty'])
   })
 
-  test('one context point draws no trend; unreported cache draws no mix', async () => {
-    const rows = statsRows(stats({ contextTrail: [50], meter: meter({ cache: { turns: 3, read: 0, write: 0, uncached: 90_000, output: 1 } }) }), 60, 30)
+  test('too few context points draw no trend; unreported cache draws no mix', async () => {
+    const rows = statsRows(stats({ contextTrail: [50, 52, 60, 61], meter: meter({ cache: { turns: 3, read: 0, write: 0, uncached: 90_000, output: 1 } }) }), 60, 30)
     expect(groupSize(rows, 'context-chart-')).toBe(0)
     expect(groupSize(rows, 'cache-')).toBe(0)
   })
@@ -211,39 +211,54 @@ describe('mochiRows', () => {
 })
 
 describe('overviewRows', () => {
-  const view = { now: now(), stats: stats(), mochi, help: 'press a key' }
+  const files = Array.from({ length: 7 }, (_, i) => ({ name: `f${i}.ts`, folder: 'src', isLive: i === 0 }))
+  const view = { now: now(), files, mochi, help: 'press a key' }
+  const drawn = (over = {}, budget = 60) => overviewRows({ ...view, ...over }, 60, budget)
 
-  test('a tall pane shows every part under a plain title, each key once', async () => {
-    const rows = overviewRows(view, 60, 60)
-    const titles = rows.filter(r => r.key.endsWith('-title')).map(r => r.cells[0]?.text)
-    expect(titles).toEqual(['Usage', 'Turns', 'Mochi', 'Keys'])
+  test('a tall pane shows short groups with air between them, and no charts', async () => {
+    const rows = drawn()
     expect(new Set(keysOf(rows)).size).toBe(rows.length)
-    expect(keysOf(rows).filter(key => key === 'meter-context')).toHaveLength(1)
+    expect(keysOf(rows).filter(key => key.startsWith('gap-'))).toHaveLength(4)
+    expect(rows.map(r => textOf(r)).join('')).not.toMatch(/[▁-█▒░]/)
+    expect(textOf(rows.find(r => r.key === 'file-0'))).toBe('changed f0.ts  src')
+    expect(textOf(rows.find(r => r.key === 'file-more'))).toContain('and 2 more')
+    expect(rows.length).toBeLessThanOrEqual(22)
   })
 
-  test('a part goes whole or not at all, and no budget is exceeded', async () => {
-    const whole = overviewRows(view, 60, 60)
+  test('every plan window has a bar as long as the context one, red when nearly used', async () => {
+    const limits = [{ kind: 'five_hour', percentUsed: 3 }, { kind: 'seven_day', percentUsed: 95 }]
+    const base = meter()
+    const rows = drawn({ now: { ...now(), meter: { ...base, measure: { ...base.measure, limits } } } })
+    const barOf = (key: string) => textOf(rows.find(r => r.key === key)).replace(/[^━]/g, '').length
+    const keys = keysOf(rows).filter(key => key.startsWith('limit-'))
+    expect(keys).toHaveLength(2)
+    for (const key of keys) expect(barOf(key)).toBe(barOf('meter-context'))
+    expect(rows.find(r => r.key === keys[1])?.cells[1]?.tone).toBe('alert')
+  })
+
+  test('groups go whole, a taller pane only adds, and no budget is exceeded', async () => {
+    let last = 0
     for (let budget = 1; budget <= 60; budget += 1) {
-      const rows = overviewRows(view, 60, budget)
+      const rows = drawn({}, budget)
       expect(rows.length).toBeLessThanOrEqual(budget)
-      const keys = keysOf(rows)
-      if (keys.includes('mochi-title')) expect(keys).toContain('badges')
-      if (keys.includes('turns-title')) expect(keys).toContain('results')
-      expect(keys.filter(key => !keysOf(whole).includes(key) && key !== 'crew')).toEqual([])
+      const listed = keysOf(rows).filter(key => key.startsWith('file-')).length
+      expect([0, 6]).toContain(listed)
+      const gaps = keysOf(rows).filter(key => key.startsWith('gap-')).length
+      expect(gaps).toBeGreaterThanOrEqual(last)
+      last = gaps
     }
   })
 
-  test('a taller pane only ever adds parts, and the trend evicts none', async () => {
-    const titles = (contextTrail: readonly number[], budget: number) =>
-      keysOf(overviewRows({ ...view, stats: stats({ contextTrail }) }, 60, budget)).filter(key => key.endsWith('-title'))
-    for (let budget = 1; budget < 60; budget += 1) {
-      expect(titles([10, 40], budget + 1).slice(0, titles([10, 40], budget).length)).toEqual(titles([10, 40], budget))
-      expect(titles([10, 40], budget)).toEqual(titles([10], budget))
-    }
+  test('a happy Mochi takes one line; one that needs care says how', async () => {
+    expect(keysOf(drawn({ mochi: { ...mochi, mood: 90, energy: 90 } }))).not.toContain('care')
+    expect(textOf(drawn({ mochi: { ...mochi, mood: 0, energy: 0 } }).find(r => r.key === 'care'))).toContain('mood and energy')
   })
 
-  test('parts with nothing to say, and the key help of a focused pane, are left out', async () => {
-    const quiet = { ...view, stats: stats({ meter: meter({ measure: null, cache: { turns: 0, read: 0, write: 0, uncached: 0, output: 0 } }), contextTrail: [], history: [] }), help: null }
-    expect(overviewRows(quiet, 60, 60).filter(r => r.key.endsWith('-title')).map(r => r.key)).toEqual(['mochi-title'])
+  test('changed files are newest first, once each, and only an edit in hand is live', async () => {
+    const touched = [{ path: 'a.ts' }, { path: 'src/b.ts' }, { path: 'a.ts', workerId: 'w' }]
+    expect(changedFiles(touched, { path: 'a.ts', kind: 'edit', since: 0 })).toEqual([
+      { name: 'a.ts', folder: '', isLive: true }, { name: 'b.ts', folder: 'src', isLive: false },
+    ])
+    expect(changedFiles(touched, { path: 'a.ts', kind: 'read', since: 0 }).some(file => file.isLive)).toBe(false)
   })
 })
