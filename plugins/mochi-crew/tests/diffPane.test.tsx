@@ -14,6 +14,7 @@ type Repo = {
   /** `--name-status` entries beyond `changed`. */
   extraStatus: string
   links: string[]
+  isGitDown: boolean
   /** Holds the next `git diff` of a file until released. */
   gate?: Promise<void>
   diffed: string[]
@@ -23,7 +24,7 @@ type Repo = {
 const DUMMY_KEY = 'sk-test-1234567890abcdefghijklmnop'
 
 const repo = (on: On): Repo => {
-  const state: Repo = { changed: {}, untracked: {}, extraStatus: '', links: [], diffed: [], reads: [] }
+  const state: Repo = { changed: {}, untracked: {}, extraStatus: '', links: [], isGitDown: false, diffed: [], reads: [] }
   on('session.root', () => ({ value: '/repo' }))
   on('env.get', () => ({ value: undefined }))
   on('fs.list', () => ({ value: [] }))
@@ -38,6 +39,7 @@ const repo = (on: On): Repo => {
     const { argv } = e
     const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '' } as never })
     const named = argv.filter(arg => arg.startsWith(':(literal)')).map(arg => arg.slice(':(literal)'.length))
+    if (state.isGitDown && argv.includes('diff')) throw new Error('timed out')
     if (argv.includes('rev-parse')) return ok('\n')
     if (argv.includes('ls-files')) return ok(named.filter(path => path in state.untracked).map(path => `${path}\0`).join(''))
     if (argv.includes('--name-status')) return ok(Object.keys(state.changed).map(path => `M\0${path}\0`).join('') + state.extraStatus)
@@ -168,6 +170,103 @@ describe('the diff in the files tab', () => {
     await ui.press({ key: 'diff' })
     release()
     await closing
+    expect(await ui.find({ type: 'Code' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('tabs stay tabs, and other control characters do not reach the screen', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const state = repo(on)
+    state.changed = { 'main.go': change('\t\treturn nil // \u001b[31m') }
+    state.untracked = { 'Makefile': 'all:\n\techo hi\n' }
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props() })
+    await $.tool.call(edit('Makefile'))
+    await $.tool.call(edit('main.go'))
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    expect(await codeOf(ui)).toContain('+\t\treturn nil // ?[31m')
+    await ui.press({ key: 'diff-next' })
+    expect(await codeOf(ui)).toContain('+\techo hi')
+    await ui.unmount()
+  })
+
+  test('when git fails the open diff stays, and one that never loaded says so', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const state = repo(on)
+    state.changed = { 'a.ts': change('from a') }
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props() })
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    state.isGitDown = true
+    await ui.press({ key: 'tab-files' })
+    expect(await codeOf(ui)).toContain('+from a')
+    await ui.press({ key: 'diff' })
+    await ui.press({ key: 'diff' })
+    expect(await ui.find({ type: 'Text', text: 'Git could not read the changes' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('a new file that may not be read says why', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const state = repo(on)
+    state.untracked = { 'link.ts': 'outside' }
+    state.links = ['link.ts']
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props() })
+    await $.tool.call(edit('link.ts'))
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    expect(await ui.find({ type: 'Text', text: 'Not shown: over 200 KB' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('quick presses add up, and a page turn never lands in the next file', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const state = repo(on)
+    const long = (word: string) => `@@ -0,0 +1,90 @@\n${Array.from({ length: 90 }, (_, i) => `+${word} ${i}`).join('\n')}`
+    state.changed = { 'a.ts': long('a'), 'b.ts': long('b') }
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props(40) })
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    await Promise.all([ui.press({ key: 'diff-down' }), ui.press({ key: 'diff-down' })])
+    expect(await ui.find({ type: 'Text', text: 'page 3 of' })).toBeDefined()
+    await Promise.all([ui.press({ key: 'diff-next' }), ui.press({ key: 'diff-down' })])
+    expect(await codeOf(ui)).toContain('+b 0')
+    await ui.unmount()
+  })
+
+  test('a diff left open on another tab costs the tutor no git', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    on('ui.open', () => ({ value: { isPlaced: true } as never }))
+    const state = repo(on)
+    state.changed = { 'a.ts': change('from a') }
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props() })
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    await ui.press({ key: 'tab-now' })
+    const before = state.diffed.length
+    await ui.press({ key: 'tutor' })
+    expect(state.diffed).toHaveLength(before)
+    await ui.unmount()
+  })
+
+  test('a restarted session starts on the tree, not on the old diff', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('command.register', ($, e) => ({ value: { command: e.name } }))
+    const state = repo(on)
+    state.changed = { 'a.ts': change('from a') }
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: props() })
+    await ui.press({ key: 'tab-files' })
+    await ui.press({ key: 'diff' })
+    expect(await codeOf(ui)).toContain('+from a')
+    await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+    await ui.press({ key: 'tab-files' })
     expect(await ui.find({ type: 'Code' })).toBeUndefined()
     await ui.unmount()
   })

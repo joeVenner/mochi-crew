@@ -61,6 +61,17 @@ export const diffPages = (hunks: readonly Hunk[], rows: number): readonly DiffPa
 export const pageOf = (pages: readonly DiffPage[], line: number): number =>
   Math.max(0, pages.findLastIndex(page => page.start <= line))
 
+/** The line a page forward or back from the current one starts at; the same line at either end. */
+export const turnedLine = (pages: readonly DiffPage[], line: number, by: number): number => pages[pageOf(pages, line) + by]?.start ?? line
+
+/** What stands in for the code while there is none. */
+export const diffNotice = ({ source, file, problem }: DiffView): string => {
+  if (source === null) return 'reading…'
+  if (problem === 'git') return 'Git could not read the changes. A project needs one commit first.'
+  if (file === null) return 'No changes to show.'
+  return problem === 'unreadable' ? 'Not shown: over 200 KB, a link, or not readable.' : 'No text to show: empty, binary, or only its mode changed.'
+}
+
 /** The file after the shown one, round to the first; undefined with nothing to show. */
 export const nextFile = ({ files, file }: DiffView): string | undefined =>
   files[(files.indexOf(file ?? '') + 1) % Math.max(1, files.length)]

@@ -5,7 +5,7 @@ import { parseHunks } from '../hooks/tutorCode'
 
 const added = (count: number, from = 1): string =>
   [`@@ -${from},0 +${from + 1},${count} @@`, ...Array.from({ length: count }, (_, i) => `+line ${from}.${i}`)].join('\n')
-const view = (over: Partial<DiffView> = {}): DiffView => ({ files: ['a.ts', 'src/b.ts'], file: 'src/b.ts', source: '', isCut: false, hiddenCount: 0, line: 0, ...over })
+const view = (over: Partial<DiffView> = {}): DiffView => ({ files: ['a.ts', 'src/b.ts'], file: 'src/b.ts', source: '', isCut: false, problem: null, hiddenCount: 0, line: 0, ...over })
 
 describe('diffPages', () => {
   test('every line is shown once, in order, on pages that fit and still parse', async () => {

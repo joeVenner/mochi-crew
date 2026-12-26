@@ -592,7 +592,8 @@ Commands:
   included, private-key blocks are removed, and tokens and API keys of well-known shapes, auth
   headers, URL credentials and secret-named values (`API_KEY=…`, `password: …`) are masked, in diff
   lines and file names too. Masking works by pattern, so it can miss a secret in an unusual form.
-  A secret copied, or moved and mostly rewritten, under an ordinary name is not a rename to git,
+  A secret copied, moved without staging the move, or moved and mostly rewritten, under an ordinary
+  name is not a rename to git,
   so only masking guards it.
 - **Model replies are only drawn.** They are shown as plain text, with tabs turned into spaces and
   control, invisible and bidirectional characters replaced, and are never run or sent back to the
@@ -604,7 +605,9 @@ Commands:
 - **Local commands, no shell.** The file tree lists folders on the way to edited files and runs
   `git rev-parse`, `git status`, `git diff --numstat`, `git branch` and `git worktree list` in the
   project (and `git status` and `git diff` in its worktrees), and a tutor round runs `git rev-parse`,
-  `git log`, `git diff` and `git ls-files` in the project, all without taking git's index lock and
+  `git log`, `git diff` and `git ls-files` in the project. The Files tab's diff runs `git rev-parse`,
+  `git diff` and `git ls-files`, and reads a new file itself only when it is a regular file of at most
+  200 KB inside the project, never a link. All of it runs without taking git's index lock and
   with the repository's fsmonitor command turned off. File and branch names are drawn with control,
   invisible, bidirectional and tag characters replaced. Clicking a file runs your editor with that
   file's path. Commands run by argument list, never through a shell, and only for files that

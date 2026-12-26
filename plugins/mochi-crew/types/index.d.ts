@@ -199,8 +199,10 @@ export type DiffView = {
   readonly files: readonly string[]
   /** The file shown; null when nothing changed, or before the first read. */
   readonly file: string | null
-  /** Its masked diff, '' when it has no text to show; null while it is read. */
+  /** Its masked diff, '' when there is none to show (`problem` says why); null while it is read. */
   readonly source: string | null
+  /** Why there is no text: git could not say, the file may not be read, or it holds none. */
+  readonly problem: 'git' | 'unreadable' | 'no-text' | null
   readonly isCut: boolean
   /** Changed files left out: secret-looking names, lockfiles and build output. */
   readonly hiddenCount: number

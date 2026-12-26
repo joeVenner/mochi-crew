@@ -39,10 +39,10 @@ import { FRESH_LEDGER, XP_PER_GREEN_TESTS, beginLedger, isTestCommand, noteEdit,
 import { completeTurn, isThinking, isTurnTrouble, keepTurnAlive, startTurn, touchTurn, turnLabel } from './turn'
 import { MIN_SCENE_WIDTH, sceneWidthFor } from './world'
 import type { Digest, TranscriptRow } from './tutorDigest'
-import { buildDigest, capGitOutput, codeExcerpts, diffArgs, isReadableNewFile, isSecretPath, logArgs, lsFilesArgs, maskDiffForModel, MAX_CODE_MASKED, nameStatusArgs, numstatArgs, orderDiffFiles, planDiff, toTranscriptRows, type DiffPlan } from './tutorDigest'
+import { buildDigest, capGitOutput, codeExcerpts, diffArgs, isReadableNewFile, isSecretPath, logArgs, lsFilesArgs, maskDiffForScreen, MAX_CODE_MASKED, nameStatusArgs, numstatArgs, orderDiffFiles, planDiff, toTranscriptRows, type DiffPlan } from './tutorDigest'
 import type { CodeLookup } from './tutorCode'
 import { NO_CODE, excerptLookup, ownExcerpt, parseHunks } from './tutorCode'
-import { countDiffLines, diffHeading, diffPages, newFileDiff, newFilesArgs, nextFile, pageOf, type DiffPage } from './diffView'
+import { countDiffLines, diffHeading, diffNotice, diffPages, newFileDiff, newFilesArgs, nextFile, pageOf, turnedLine, type DiffPage } from './diffView'
 import type { ParseOutcome } from './tutorParse'
 import { anchoredFiles, cleanModelText, parseGrade, parseRound } from './tutorParse'
 import type { TutorConfig, TutorPlan, TutorPlanInput } from './tutorPlan'
@@ -294,6 +294,9 @@ const loadSaved = async ($: EngineInterface): Promise<void> => {
   await update($, treeToggles, (): FolderToggles => NO_TOGGLES)
   await update($, treeWorktreeToggles, (): Readonly<Record<string, FolderToggles>> => NO_WORKTREE_TOGGLES)
   await update($, tree, (): TreeSnapshot | null => NO_TREE)
+  // A read still under way belongs to the session before.
+  diffReads += 1
+  await update($, diffView, (): DiffView | null => NO_DIFF)
 }
 
 /** The status of each agent this session knows, or undefined when the engine could not say. */
@@ -1567,16 +1570,20 @@ const tutorGit = async ($: EngineInterface, root: string, args: readonly string[
 
 /**
  * The first of a hardened diff's two steps: the paths whose old and new names are both safe,
- * from a repository-wide listing with renames found. None when git fails.
+ * from a repository-wide listing with renames found. Undefined when git fails.
  */
-const planChanges = async ($: EngineInterface, root: string, touched: readonly TouchedFile[], added: Readonly<Record<string, number>>): Promise<DiffPlan> => {
+const askForPlan = async ($: EngineInterface, root: string, touched: readonly TouchedFile[], added: Readonly<Record<string, number>>): Promise<DiffPlan | undefined> => {
   const [prefix, listed] = await Promise.all([
     tutorGit($, root, ['rev-parse', '--show-prefix']),
     tutorGit($, root, nameStatusArgs()),
   ])
-  if (prefix === undefined || listed === undefined) return { paths: [], blocked: 0, omitted: 0 }
+  if (prefix === undefined || listed === undefined) return undefined
   return planDiff(listed, prefix.replace(/\n$/, ''), touched, added)
 }
+
+/** askForPlan where a failed read may count as no changes. */
+const planChanges = async ($: EngineInterface, root: string, touched: readonly TouchedFile[], added: Readonly<Record<string, number>>): Promise<DiffPlan> =>
+  await askForPlan($, root, touched, added) ?? { paths: [], blocked: 0, omitted: 0 }
 
 /** The uncommitted changes a digest may show, read in two steps; each part is absent when git fails. */
 type DigestChanges = { readonly plan: DiffPlan; readonly numstat?: string; readonly diff?: string }
@@ -2510,51 +2517,66 @@ const readTree = async ($: EngineInterface): Promise<void> => {
   }
   await update($, tree, (): TreeSnapshot | null => snapshot)
   $.ui.invalidate('ui.render')
-  const shown = await read($, diffView)
-  if (shown !== null) await loadDiff($, shown.file)
 }
 
 // Only the newest read of a diff is shown, so a slow one never replaces the file picked after it.
 let diffReads = 0
 
-/** One file's masked diff, and whether it had to be cut; '' when there is no text to show (a binary, a mode change). */
-const readFileDiff = async ($: EngineInterface, root: string, file: string, isNew: boolean): Promise<Pick<DiffView, 'source' | 'isCut'>> => {
+/** What one read of a file's diff came to. */
+type FileDiff = Pick<DiffView, 'source' | 'isCut' | 'problem'>
+
+/** One file's masked diff, and whether it had to be cut; or why there is no text to show. */
+const readFileDiff = async ($: EngineInterface, root: string, file: string, isNew: boolean): Promise<FileDiff> => {
+  const shown = (source: string, whole: string): FileDiff =>
+    ({ source, isCut: countDiffLines(source) < countDiffLines(whole), problem: source === '' ? 'no-text' : null })
   if (isNew) {
     const rootReal = (await $.fs.stat(root, { resolve: true }).catch(() => undefined))?.realPath
     const text = rootReal === undefined ? undefined : await readNewFile($, root, rootReal, file)
+    if (text === undefined) return { source: '', isCut: false, problem: 'unreadable' }
     // A NUL means a binary, as git itself decides.
-    const whole = text === undefined || text.includes('\0') ? '' : newFileDiff(text)
-    const source = maskDiffForModel(whole, MAX_CODE_MASKED)
-    return { source, isCut: countDiffLines(source) < countDiffLines(whole) }
+    const whole = text.includes('\0') ? '' : newFileDiff(text)
+    return shown(maskDiffForScreen(whole, MAX_CODE_MASKED), whole)
   }
-  const diff = await tutorGit($, root, diffArgs([file])) ?? ''
-  const source = ownExcerpt(codeExcerpts(diff, [file]), file) ?? ''
-  return { source, isCut: countDiffLines(source) < countDiffLines(diff) }
+  const diff = await tutorGit($, root, diffArgs([file]))
+  if (diff === undefined) return { source: '', isCut: false, problem: 'git' }
+  return shown(ownExcerpt(codeExcerpts(diff, [file]), file) ?? '', diff)
 }
 
-/**
- * Reads the changed files and the diff of `wanted`, or of the first one when it has no changes
- * any more. Local git only, filtered and masked as the tutor's reads are; nothing of it is sent.
- */
-const loadDiff = async ($: EngineInterface, wanted: string | null): Promise<void> => {
-  diffReads += 1
-  const own = diffReads
+/** The changed files and the diff of `wanted`, or of the first one when it has no changes any more; undefined when git fails. */
+const readDiff = async ($: EngineInterface, wanted: string | null): Promise<Omit<DiffView, 'line'> | undefined> => {
   const root = await $.session.root()
   const touched = await read($, treeTouched)
-  const plan = await planChanges($, root, touched, (await read($, tree))?.added ?? {})
+  const linesAdded = (await read($, tree))?.added ?? {}
+  const plan = await askForPlan($, root, touched, linesAdded)
+  if (plan === undefined) return undefined
   const others = ownTouched(touched).filter(path => !plan.paths.includes(path))
   // Git's diff leaves out files it doesn't know yet, and those are often the ones just written.
   const listed = others.length === 0 ? undefined : await tutorGit($, root, newFilesArgs(others))
   const untracked = others.filter(path => listed?.split('\0').includes(path))
   const added = untracked.filter(path => !isSecretPath(path))
-  const files = orderDiffFiles([...plan.paths, ...added], touched, (await read($, tree))?.added ?? {})
-  const file = (wanted !== null && files.includes(wanted) ? wanted : files[0]) ?? null
-  const shown = file === null ? { source: '', isCut: false } : await readFileDiff($, root, file, added.includes(file))
-  if (own !== diffReads) return
+  const files = orderDiffFiles([...plan.paths, ...added], touched, linesAdded)
   const hiddenCount = plan.blocked + plan.omitted + untracked.length - added.length
-  // Closed while git ran: it stays closed.
-  await update($, diffView, (current): DiffView | null =>
-    current === null ? null : { files, file, ...shown, hiddenCount, line: current.file === file ? current.line : 0 })
+  const file = (wanted !== null && files.includes(wanted) ? wanted : files[0]) ?? null
+  if (file === null) return { files, file, source: '', isCut: false, problem: null, hiddenCount }
+  const shown = await readFileDiff($, root, file, added.includes(file))
+  return shown.problem === 'git' ? undefined : { files, file, ...shown, hiddenCount }
+}
+
+/**
+ * Reads the open diff again, or for the first time. Local git only, filtered and masked as the
+ * tutor's reads are; nothing of it is sent. A read git fails keeps what is on screen.
+ */
+const loadDiff = async ($: EngineInterface, wanted: string | null): Promise<void> => {
+  diffReads += 1
+  const own = diffReads
+  const found = await readDiff($, wanted)
+  if (own !== diffReads) return
+  await update($, diffView, (current): DiffView | null => {
+    // Closed while git ran: it stays closed.
+    if (current === null) return null
+    if (found === undefined) return current.source === null ? { ...current, source: '', problem: 'git' } : current
+    return { ...found, line: current.file === found.file ? current.line : 0 }
+  })
   $.ui.invalidate('ui.render')
 }
 
@@ -2562,7 +2584,7 @@ const loadDiff = async ($: EngineInterface, wanted: string | null): Promise<void
 const toggleDiff = async ($: EngineInterface): Promise<null> => {
   const isOpening = (await read($, diffView)) === null
   await update($, diffView, (): DiffView | null =>
-    isOpening ? { files: [], file: null, source: null, isCut: false, hiddenCount: 0, line: 0 } : null)
+    isOpening ? { files: [], file: null, source: null, isCut: false, problem: null, hiddenCount: 0, line: 0 } : null)
   $.ui.invalidate('ui.render')
   if (isOpening) await loadDiff($, null)
   return null
@@ -2571,14 +2593,16 @@ const toggleDiff = async ($: EngineInterface): Promise<null> => {
 /** Shows the next changed file; its name at once, so a second press moves on from it. */
 const showNextDiff = async ($: EngineInterface): Promise<null> => {
   const moved = await update($, diffView, (current): DiffView | null =>
-    current === null ? null : { ...current, file: nextFile(current) ?? null, source: null, line: 0 })
+    current === null ? null : { ...current, file: nextFile(current) ?? null, source: null, problem: null, line: 0 })
   $.ui.invalidate('ui.render')
   if (moved !== null) await loadDiff($, moved.file)
   return null
 }
 
-const showDiffLine = async ($: EngineInterface, line: number | undefined): Promise<null> => {
-  if (line !== undefined) await update($, diffView, (current): DiffView | null => (current === null ? null : { ...current, line }))
+/** Turns a page of the file the pages were cut from; from the latest place, so quick presses add up. */
+const turnDiffPage = async ($: EngineInterface, file: string | null, pages: readonly DiffPage[], by: number): Promise<null> => {
+  await update($, diffView, (current): DiffView | null =>
+    current === null || current.file !== file ? current : { ...current, line: turnedLine(pages, current.line, by) })
   $.ui.invalidate('ui.render')
   return null
 }
@@ -2610,7 +2634,11 @@ const queueTreeRefresh = ($: EngineInterface): void => {
     for (;;) {
       isTreeReadDue = false
       try {
-        if (await isTreeWatched($)) await readTree($)
+        if (await isTreeWatched($)) {
+          await readTree($)
+          const shown = await read($, diffView)
+          if (shown !== null) await loadDiff($, shown.file)
+        }
       } catch (error: unknown) {
         $.ui.log(`mochi-crew: could not read the file tree: ${String(error)}`, { to: 'debug' })
       }
@@ -2942,8 +2970,8 @@ export const register: Register = (on, options) => {
     const openDiff = tab === 'files' && isTreeShown ? await read($, diffView) : null
     // Filled in when the diff is drawn, since a page's size depends on the controls' own height.
     let pages: readonly DiffPage[] = []
-    const turnPage = (by: number) => press(() => showDiffLine($, pages[pageOf(pages, openDiff?.line ?? 0) + by]?.start))
     const shownFile = openDiff?.file ?? null
+    const turnPage = (by: number) => press(() => turnDiffPage($, shownFile, pages, by))
     const filesControls: readonly PaneControl[] = openDiff === null
       ? [
         ...(isTreeShown ? [{ key: 'diff', hotkey: 'd', label: 'diff', onPress: press(() => toggleDiff($)) }] : []),
@@ -3020,13 +3048,12 @@ export const register: Register = (on, options) => {
     const drawDiff = (view: DiffView) => {
       const note = (text: string) => hudRow({ key: 'diff-note', rank: 0, cells: [{ text: gutter('diff'), tone: 'label' }, { text, tone: 'value' }] })
       const leftOut = view.hiddenCount > 0 ? `  ${view.hiddenCount} left out` : ''
-      if (view.file === null) return note(view.source === null ? 'reading…' : `No changes to show.${leftOut}`)
+      if (view.file === null) return note(`${diffNotice(view)}${leftOut}`)
       const hunks = parseHunks(view.source ?? '')
       pages = diffPages(hunks, budget - 2)
       const at = pageOf(pages, view.line)
       const page = pages[at]
       const { name, folder, added, removed, place } = diffHeading(view, hunks, at, pages.length)
-      const empty = view.source === null ? 'reading…' : 'No text to show: empty, binary, or only its mode changed.'
       return (
         <Box key="diff" flexDirection="column">
           <Text wrap="truncate-end">
@@ -3036,7 +3063,7 @@ export const register: Register = (on, options) => {
             <Text color={THEME.alert}>{removed > 0 ? `  -${removed}` : ''}</Text>
             <Text dimColor>{folder === '' ? '' : `  ${safeText(folder)}`}</Text>
           </Text>
-          {budget > 1 && <Text dimColor wrap="truncate-end">{gutter('')}{page === undefined ? empty : place}</Text>}
+          {budget > 1 && <Text dimColor wrap="truncate-end">{gutter('')}{page === undefined ? diffNotice(view) : place}</Text>}
           {budget > 2 && page !== undefined && <Code key={`diff-code-${at}`} format="diff" source={page.source} path={view.file} wrap="truncate-end" />}
         </Box>
       )
