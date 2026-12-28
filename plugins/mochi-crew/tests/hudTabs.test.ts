@@ -249,6 +249,30 @@ describe('overviewRows', () => {
     }
   })
 
+  test('the file in hand keeps its line until the list marks it, or when the list does not fit', async () => {
+    const reading = { ...now(), filesLine: 'reading b.ts', isFileLive: true }
+    const idle = files.map(file => ({ ...file, isLive: false }))
+    expect(keysOf(drawn({ now: reading, files: idle }))).toContain('files')
+    expect(keysOf(drawn({ now: reading }))).not.toContain('files')
+    for (let budget = 6; budget <= 60; budget += 1) {
+      const keys = keysOf(drawn({ now: { ...reading, crew: [] } }, budget))
+      expect(keys.includes('files') || keys.includes('file-0')).toBe(true)
+    }
+  })
+
+  test('a cost shows beside a spend limit, and a crew folds before the limits go', async () => {
+    const base = meter()
+    const limits = [{ kind: 'spend_limit', percentUsed: 95 }]
+    const metered = { ...base, provider: 'gateway' as const, measure: { ...base.measure, limits, costUsd: 12.5 } }
+    const quiet = { ...now(), crew: [], bug: null, meter: metered }
+    expect(textOf(drawn({ now: quiet }).find(r => r.key === 'meter-cost'))).toContain('$12.50 est')
+    const crew = [worker('x'), worker('y'), worker('z')]
+    const least = drawn({ now: quiet, files: [] }, 60).findIndex(r => r.key === 'gap-2')
+    const keys = keysOf(drawn({ now: { ...quiet, crew }, files: [] }, least + 1))
+    expect(keys).toContain('crew')
+    expect(keys).toContain('limit-spend_limit')
+  })
+
   test('a happy Mochi takes one line; one that needs care says how', async () => {
     expect(keysOf(drawn({ mochi: { ...mochi, mood: 90, energy: 90 } }))).not.toContain('care')
     expect(textOf(drawn({ mochi: { ...mochi, mood: 0, energy: 0 } }).find(r => r.key === 'care'))).toContain('mood and energy')
@@ -259,6 +283,7 @@ describe('overviewRows', () => {
     expect(changedFiles(touched, { path: 'a.ts', kind: 'edit', since: 0 })).toEqual([
       { name: 'a.ts', folder: '', isLive: true }, { name: 'b.ts', folder: 'src', isLive: false },
     ])
+    expect(changedFiles([{ path: 'src/a.ts' }, { path: 'src/a.ts', worktree: '/repo/wt/agent-1' }], null).map(file => file.folder)).toEqual(['src · in agent-1', 'src'])
     expect(changedFiles(touched, { path: 'a.ts', kind: 'read', since: 0 }).some(file => file.isLive)).toBe(false)
   })
 })

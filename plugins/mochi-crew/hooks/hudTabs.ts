@@ -9,7 +9,7 @@ import { safeText } from './fileTree'
 import { fileName, workerNote } from './mascot'
 import { hitRatio, isCacheUnreported, windowLabel } from './meter'
 import type { MeterView } from './meterRows'
-import { CONTEXT_ALERT_PERCENT, LIMIT_ALERT_PERCENT, meterRows } from './meterRows'
+import { CONTEXT_ALERT_PERCENT, LIMIT_ALERT_PERCENT, costNoteFor, meterRows } from './meterRows'
 import { MISSIONS } from './missions'
 import { ROLE_INFO, roleFor } from './roles'
 import { SCENE_ROWS } from './sprite'
@@ -140,20 +140,25 @@ const crewRows = (crew: readonly Worker[]): readonly HudRow[] => [
     : []),
 ]
 
+const coreRows = (view: NowView, columns: number, crew: readonly HudRow[]): readonly HudRow[] => [
+  ...(view.bug === null ? [] : [{ key: 'bug', rank: 9, cells: [label('bug'), { text: `${view.bug.command} failed`, tone: 'alert' as const }] }]),
+  ...crew,
+  ...meterRow(view.meter, columns, 'meter-context', 7),
+  ...(view.filesLine === null ? [] : [{ key: 'files', rank: 6, cells: [label('files'), { text: view.filesLine, tone: view.isFileLive ? 'accent' as const : 'value' as const }] }]),
+  { key: 'next', rank: 5, cells: [label('goal'), { text: view.missionLine, tone: 'value' }, { text: `  ${view.missionCount} done`, tone: 'dim' }] },
+  ...(view.journalLine === null ? [] : [{ key: 'log', rank: 4, cells: [label('so far'), { text: view.journalLine, tone: 'dim' as const }] }]),
+]
+
+/** The whole crew in one line; none while nobody is on stage. */
+const foldedCrew = (crew: readonly Worker[]): readonly HudRow[] => {
+  const summary = crewSummary(crew)
+  return summary === null ? [] : [{ key: 'crew', rank: 8, cells: [label('crew'), { text: summary, tone: 'value' }] }]
+}
+
 /** The Now tab: what is happening and what needs you. A crew that doesn't fit folds into one line. */
 export const nowRows = (view: NowView, columns: number, budget: number): readonly HudRow[] => {
-  const summary = crewSummary(view.crew)
-  const build = (crew: readonly HudRow[]): readonly HudRow[] => [
-    ...(view.bug === null ? [] : [{ key: 'bug', rank: 9, cells: [label('bug'), { text: `${view.bug.command} failed`, tone: 'alert' as const }] }]),
-    ...crew,
-    ...meterRow(view.meter, columns, 'meter-context', 7),
-    ...(view.filesLine === null ? [] : [{ key: 'files', rank: 6, cells: [label('files'), { text: view.filesLine, tone: view.isFileLive ? 'accent' as const : 'value' as const }] }]),
-    { key: 'next', rank: 5, cells: [label('goal'), { text: view.missionLine, tone: 'value' }, { text: `  ${view.missionCount} done`, tone: 'dim' }] },
-    ...(view.journalLine === null ? [] : [{ key: 'log', rank: 4, cells: [label('so far'), { text: view.journalLine, tone: 'dim' as const }] }]),
-  ]
-  const full = build(crewRows(view.crew))
-  if (summary === null || full.length <= budget) return fitRows(full, budget)
-  return fitRows(build([{ key: 'crew', rank: 8, cells: [label('crew'), { text: summary, tone: 'value' }] }]), budget)
+  const full = coreRows(view, columns, crewRows(view.crew))
+  return fitRows(full.length <= budget ? full : coreRows(view, columns, foldedCrew(view.crew)), budget)
 }
 
 export type SessionTotals = { readonly turns: number; readonly edits: number; readonly shipped: number; readonly workingMs: number }
@@ -298,7 +303,7 @@ export const changedFiles = (touched: readonly TouchedFile[], focus: TreeFocus |
     const name = fileName(path)
     return [{
       name: safeText(name),
-      folder: safeText(path.slice(0, Math.max(0, path.length - name.length - 1))),
+      folder: safeText([path.slice(0, Math.max(0, path.length - name.length - 1)), ...(worktree === undefined ? [] : [`in ${fileName(worktree)}`])].filter(part => part !== '').join(' · ')),
       isLive: focus !== null && focus.kind === 'edit' && focus.path === path && focus.worktree === worktree,
     }]
   })
@@ -353,24 +358,36 @@ const mochiSummary = ({ stats, mood, energy }: MochiView, columns: number): read
   ]
 }
 
+const costRow = (meter: MeterView): readonly HudRow[] => {
+  const note = costNoteFor(meter)
+  return note === '' ? [] : [{ key: 'meter-cost', rank: 6, cells: [label('cost'), { text: note, tone: 'strong' }] }]
+}
+
 /**
  * The Now tab in a tall pane: a few short groups with air between them, in one style of bar. The
  * charts stay in the Stats tab. Each group shows whole or not at all, and gives way from the last
  * one up, so what shows never swaps around as figures arrive.
  */
 export const overviewRows = ({ now, files, mochi, help }: OverviewView, columns: number, budget: number): readonly HudRow[] => {
-  const core = nowRows({ ...now, filesLine: files.length === 0 ? now.filesLine : null }, columns, Number.POSITIVE_INFINITY)
   const isSession = (row: HudRow): boolean => row.key === 'next' || row.key === 'log'
-  const groups: readonly (readonly HudRow[])[] = [
-    [...core.filter(row => !isSession(row)), ...limitRows(now.meter, columns), ...meterRow(now.meter, columns, 'meter-cost', 6)],
-    core.filter(isSession),
-    fileRows(files),
+  // The list stands in for the one-line file row, except for a file in hand that it doesn't mark.
+  const isLineCovered = !now.isFileLive || files.some(file => file.isLive)
+  const listed = fileRows(files)
+  const extras: readonly (readonly HudRow[])[] = [
+    listed,
     mochiSummary(mochi, columns),
     help === null ? [] : [{ key: 'help', rank: 1, cells: [{ text: help, tone: 'dim' as const }] }],
   ].filter(group => group.length > 0)
-  const spaced = (count: number): readonly HudRow[] =>
-    groups.slice(0, count).flatMap((group, index) => (index === 0 ? group : [blank(`gap-${index}`), ...group]))
-  const fitting = groups.map((_, index) => index + 1).filter(count => spaced(count).length <= budget).at(-1) ?? 0
+  const layout = (extraCount: number, crew: readonly HudRow[]): readonly HudRow[] => {
+    const shown = extras.slice(0, extraCount)
+    const core = coreRows(shown.includes(listed) && isLineCovered ? { ...now, filesLine: null } : now, columns, crew)
+    const figures = [...core.filter(row => !isSession(row)), ...limitRows(now.meter, columns), ...costRow(now.meter)]
+    return [figures, core.filter(isSession), ...shown]
+      .filter(group => group.length > 0)
+      .flatMap((group, index) => (index === 0 ? group : [blank(`gap-${index}`), ...group]))
+  }
+  const largest = (crew: readonly HudRow[]): readonly HudRow[] | undefined =>
+    [...extras.keys(), extras.length].reverse().map(count => layout(count, crew)).find(rows => rows.length <= budget)
   // Without room for both the figures and the session, the short pane's own order decides.
-  return fitting < 2 ? nowRows(now, columns, budget) : spaced(fitting)
+  return largest(crewRows(now.crew)) ?? largest(foldedCrew(now.crew)) ?? nowRows(now, columns, budget)
 }
