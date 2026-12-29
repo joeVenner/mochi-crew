@@ -6,7 +6,7 @@ import { formatTokens, shortModel } from './meter'
 import type { NetCall, NetLog, NetText } from './netLog'
 import { filterCalls, selectedCall } from './netLog'
 import { textWidth, wrapText } from './textWidth'
-import { maskCallText, maskHeader } from './netMask'
+import { maskCallText, maskHeader, printsSecret } from './netMask'
 
 /** One drawn line of the tab; `callId` makes it a row that opens its call. */
 export type NetRow = { readonly key: string; readonly cells: readonly HudCell[]; readonly callId?: number }
@@ -186,7 +186,9 @@ export const detailLines = (call: NetCall, isRaw: boolean, width: number, now: n
     ...(call.requestHeaders.length === 0 ? [] : [{ title: 'request headers', text: headersText(call, call.requestHeaders, isRaw) }]),
     ...bodySection(isModel ? 'messages sent' : 'request', call.requestBody),
     ...(call.responseHeaders.length === 0 ? [] : [{ title: 'response headers', text: headersText(call, call.responseHeaders, isRaw) }]),
-    ...bodySection(isModel ? 'reply' : 'response', call.responseBody),
+    ...(!isRaw && call.responseBody !== null && printsSecret(call)
+      ? [{ title: 'response', text: 'This command prints a secret, so its output is hidden. Press m to show it.' }]
+      : bodySection(isModel ? 'reply' : 'response', call.responseBody)),
     ...bodySection('command', call.command ?? null),
   ]
   return sections.flatMap(({ title, text, cutFrom }, section): readonly NetRow[] => [

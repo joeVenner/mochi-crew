@@ -14,6 +14,8 @@ export type ShellPart = {
   readonly isLoop: boolean
   /** Its output goes to another command or a variable, so the tool's output does not show it as it was. */
   readonly isCaptured: boolean
+  /** Captured by a pipe alone: what comes out of the pipe is still the tool's output. */
+  readonly isPiped?: boolean
   /** Started with `&`: it may print after what follows it. */
   readonly isBackground?: boolean
 }
@@ -134,6 +136,9 @@ const ASSIGNMENT = /^([A-Za-z_]\w*)=([\s\S]*)$/
 /** Words that lead into a command without being one. */
 const LEADERS: ReadonlySet<string> = new Set(['while', 'until', 'do', 'then', 'else', 'if', 'elif', 'time', '!', '{', '(', 'command', 'exec', 'sudo', 'env', 'nohup', 'export', 'local'])
 
+/** What opens a function on its own line: `show(){ curl …; }`. */
+const FUNCTION_START = /^[\w-]+\(\)\{?$/
+
 /** A command without the parentheses of a subshell around it: `(curl x)`, `cd y && (curl x)`. */
 const withoutGroup = (part: string): string => {
   const isGroup: boolean[] = []
@@ -165,9 +170,9 @@ const withoutGroup = (part: string): string => {
 /** What a line's `&` puts in the background with it, when it stands after a whole group or loop. */
 const GROUP_END = /^\s*(?:\}|done\b|fi\b)|\)\s*$/
 
-type Around = { readonly docs: readonly string[]; readonly vars: Vars; readonly isLoop: boolean; readonly isCaptured: boolean; readonly depth: number }
+type Around = { readonly docs: readonly string[]; readonly vars: Vars; readonly isLoop: boolean; readonly isCaptured: boolean; readonly isKept: boolean; readonly depth: number }
 
-const readLine = (text: string, { docs, vars, isLoop: isLoopAround, isCaptured: isCapturedAround, depth }: Around): readonly ShellPart[] => {
+const readLine = (text: string, { docs, vars, isLoop: isLoopAround, isCaptured: isCapturedAround, isKept, depth }: Around): readonly ShellPart[] => {
   const { text: flat, inner } = withoutSubstitutions(text)
   const { parts, separators } = splitShellLine(flat)
   let found: ShellPart[] = []
@@ -181,9 +186,10 @@ const readLine = (text: string, { docs, vars, isLoop: isLoopAround, isCaptured: 
     const isLoop = isLoopAround || loops > 0
     const innerCount = part.split('$(…)').length - 1
     // `echo "$(curl …)"` prints what it holds; anywhere else a substitution's output is kept back.
-    const isPrinted = /^\s*(?:(?:do|then|else)\s+)?(?:echo|printf)\s/.test(part) && separators[index] !== '|'
+    const isEcho = /^\s*(?:(?:do|then|else)\s+)?(?:echo|printf)\s/.test(part)
+    const isPrinted = isEcho && separators[index] !== '|'
     for (const line of inner.slice(nested, nested + innerCount)) {
-      if (depth < MAX_DEPTH) found.push(...readLine(line, { docs, vars, isLoop, isCaptured: isCapturedAround || !isPrinted, depth: depth + 1 }))
+      if (depth < MAX_DEPTH) found.push(...readLine(line, { docs, vars, isLoop, isCaptured: isCapturedAround || !isPrinted, isKept: isKept || !isEcho, depth: depth + 1 }))
     }
     nested += innerCount
     if (words[0] === 'done') loops = Math.max(0, loops - 1)
@@ -197,13 +203,14 @@ const readLine = (text: string, { docs, vars, isLoop: isLoopAround, isCaptured: 
         words.shift()
         while (words[0]?.startsWith('-')) words.shift()
         // Its time limit goes with it, in the shift below.
-      } else if (!LEADERS.has(words[0] ?? '')) break
+      } else if (!LEADERS.has(words[0] ?? '') && !FUNCTION_START.test(words[0] ?? '')) break
       words.shift()
     }
     if (words[0] === 'for') vars.delete(words[1] ?? '')
     const isBackground = separators[index] === '&'
     if (words.length > 0) {
-      found.push({ words, isLoop, isCaptured: isCapturedAround || separators[index] === '|', ...(stdin === undefined ? {} : { stdin }), ...(isBackground ? { isBackground } : {}) })
+      const isCaptured = isCapturedAround || separators[index] === '|'
+      found.push({ words, isLoop, isCaptured, ...(isCaptured && !isKept ? { isPiped: true } : {}), ...(stdin === undefined ? {} : { stdin }), ...(isBackground ? { isBackground } : {}) })
     }
     if (isBackground && GROUP_END.test(part)) found = found.map(earlier => ({ ...earlier, isBackground }))
   })
@@ -213,5 +220,5 @@ const readLine = (text: string, { docs, vars, isLoop: isLoopAround, isCaptured: 
 /** The simple commands of a shell line in the order they stand, substitutions included; nothing is run. */
 export const shellParts = (command: string): readonly ShellPart[] => {
   const { text, docs } = withoutHeredocs(command.slice(0, MAX_COMMAND))
-  return readLine(text, { docs, vars: new Map(), isLoop: false, isCaptured: false, depth: 0 })
+  return readLine(text, { docs, vars: new Map(), isLoop: false, isCaptured: false, isKept: false, depth: 0 })
 }

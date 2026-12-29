@@ -66,6 +66,27 @@ describe('the net tab', () => {
     await ui.unmount()
   })
 
+  test('a merge on Azure DevOps and a push are listed, and the commands run as they were', async ($, on) => {
+    const ran = engine(on, 'completed')
+    const ui = await mountPane($, props(60, 88))
+    await ui.press({ key: 'tab-net' })
+    const commands = ['az repos pr update --org https://dev.azure.com/example --id 34107 --status completed --query status -o tsv', 'git push -u origin feature/x']
+    for (const command of commands) await $.tool.call({ tool: 'Bash', command })
+    expect(ran).toEqual(commands)
+    const list = await textOf(ui)
+    for (const part of ['AZ', 'dev.azure.com', 'pr 34107 → completed', 'GIT', 'origin', 'push feature/x', 'all 2']) expect(list).toContain(part)
+    await ui.unmount()
+  })
+
+  test('a push left in the background is not said to have worked', async ($, on) => {
+    engine(on, '')
+    const ui = await openTab($)
+    await $.tool.call({ tool: 'Bash', command: 'git push origin main &' })
+    await ui.press({ key: 'net-open' })
+    expect(await textOf(ui)).toContain('status: not shown by the command')
+    await ui.unmount()
+  })
+
   test('a model request passes through whole and is listed with its tokens', async ($, on) => {
     engine(on, '')
     on('turn.step', async function* ($, e) {

@@ -181,8 +181,9 @@ net     all 42 · 1 running · 2 failed
 › ok   model  opus 5.6        184k in, 1.2k out    3.4k   8.4s    ━━━━━━━━
 ```
 
-It lists model requests, and what curl, wget, httpie and `gh` in Bash, WebFetch, WebSearch and MCP
-tools call. Open one for its headers, bodies and times. Mochi reads the command and its output, so
+It lists model requests, and what curl, wget, httpie, `gh`, `az` and git's push, fetch, pull, clone
+and ls-remote in Bash, WebFetch, WebSearch and MCP tools call. `gh`, `az` and git do not say which
+addresses they call, so their rows show the command, and git's the remote's name. Open one for its headers, bodies and times. Mochi reads the command and its output, so
 it only knows what they say: `–` means the command never showed a status, `<` that the time is the
 whole command's, and `×5` that a loop made five calls. A status is never guessed. For a model
 request, Claude Code shares no HTTP status, headers or system prompt.
@@ -660,8 +661,8 @@ Commands:
   shared with other plugins. Opening a model request reads its messages from the session. When curl
   saves a response with `-o`, Mochi reads that file, unless its name looks secret. Secrets are masked
   until you press `m`, and that choice is remembered: the logins, secret headers and secret-named
-  variables of a call wherever they show, and what else looks like a secret. Patterns can miss one
-  that looks like ordinary text.
+  variables of a call wherever they show, and what else looks like a secret. The output of an `az`
+  command known to print a secret is hidden whole. Patterns can miss one that looks like ordinary text.
 - **The Scratch tab only looks.** While it is open, it lists the session's scratchpad and the folders
   you opened in it. When a call names another temp path, Mochi checks that it is there. It reads a file only when you preview
   it: up to 64 KB, secrets masked, never one whose name looks secret, and never through a link that

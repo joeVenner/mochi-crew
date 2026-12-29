@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-29
+
+### Fixed
+
+- The net tab now lists `az` commands, such as opening or completing an Azure DevOps pull request, and
+  git's push, fetch, pull, clone and ls-remote. It also finds calls inside a shell function.
+- Passwords and keys in `az` commands are masked, and the output of one that prints a secret is hidden
+  until you press `m`.
+
 ## [1.14.0] - 2026-12-29
 
 ### Added

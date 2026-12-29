@@ -4,7 +4,7 @@ import { MASK, redactSecrets } from './redact'
 import { maskForModel } from './tutorDigest'
 
 /** Header, variable and query names whose value is hidden. */
-const SECRET_NAME = /key|secret|token|auth(?!or)|cookie|session|credential|passw|passphrase|pwd|signature/i
+const SECRET_NAME = /key|secret|token|auth(?!or)|cookie|session|credential|passw|passphrase|pwd|signature|(?:^|_)pat(?:$|_)/i
 /** JSON names: narrower, as `key` and `auth` alone are everyday words in data. */
 const SECRET_FIELD = /secret|token|passw|passphrase|pwd|credential|cookie|authorization|(?:api|access|private|secret|auth|signing|encryption)[_-]?key|session[_-]?id/i
 // The run of backslashes is bounded, so a long one is not rescanned from each of them.
@@ -113,13 +113,19 @@ const headerSecrets = (header: string): readonly string[] => {
   return /^basic\s/i.test(value) && bare.includes(':') ? [bare.slice(bare.indexOf(':') + 1)] : [bare]
 }
 
+/** A token piped into Azure DevOps' login, which reads it from its input. */
+const PIPED_LOGIN = /\b(?:echo|printf)\s+([^|\n]+)\|\s*az\s+devops\s+login\b/g
+
 /** The values a call itself shows to be secret, longest first. */
 export const secretsOf = (call: NetCall): readonly string[] => {
   const command = call.command?.text ?? ''
   const requests = command === '' ? [] : parseCommand(command).requests
   const assigned = [...command.matchAll(ASSIGNED)].flatMap(([, name = '', value = '']) => (SECRET_NAME.test(name) ? [value.replace(/^(["'])([\s\S]*)\1$/, '$2')] : []))
+  const piped = [...command.matchAll(PIPED_LOGIN)].flatMap(([, words = '']) => words.trim().split(/\s+/).map(word => word.replace(/^["']|["']$/g, '')))
   const found = [
     ...assigned,
+    ...piped,
+    ...requests.flatMap(request => request.secrets ?? []),
     ...[...call.requestHeaders, ...call.responseHeaders, ...requests.flatMap(request => request.headers)].flatMap(headerSecrets),
     ...[call.url, ...requests.map(request => request.url)].flatMap(urlSecrets),
   ]
@@ -132,6 +138,10 @@ const secretsByCall = new WeakMap<NetCall, readonly string[]>()
 
 /** Hides what looks like a secret in a text of its own, such as a file. */
 export const maskText = (text: string): string => maskForModel(maskHttp(maskJsonFields(text.replace(INVISIBLE, ''))), MAX_LINE, MAX_LINE)
+
+/** Whether the call's command prints a secret with nothing beside it to tell which part it is. */
+export const printsSecret = (call: NetCall): boolean =>
+  call.command !== undefined && parseCommand(call.command.text).requests.some(request => request.isSecretPrinted === true)
 
 /** Hides a call's secrets in any text shown of it: first those it names, then what looks like one. */
 export const maskCallText = (call: NetCall, text: string): string => {
