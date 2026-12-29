@@ -123,8 +123,22 @@ goal    Ship 3 turns (1/3)  1/4 done
 so far  3 files · 5 turns · 4m 12s working
 ```
 
-In a tall pane this tab goes on with the other figures under plain titles: Usage, Turns and Mochi, and
-how to reach the keys.
+Docked beside the chat there is more room, so it adds a bar per plan limit, the files changed this
+session and Mochi's level, in short groups:
+
+```
+context  34% ━━━━━━━━━━━━━━━━  343k/1M
+5h        3% ━━━━━━━━━━━━━━━━
+7d       30% ━━━━━━━━━━━━━━━━
+
+goal    Get the tests green  0/4 done
+so far  2 files · 2 turns · 4m 22s working
+
+changed register.tsx  hooks
+        hudTabs.ts  hooks
+
+level    12  ━━━━━━━━━━━━━━━━  7/100
+```
 
 **`2` stats**: the [session meter](#session-meter) with charts over this session's turns.
 
@@ -135,9 +149,10 @@ trend          ▁▅      of 100%
              ▂▅██  ▃▇
         ▁▂▃▅▇████▅▇██
 cache   91%  warm 4m more
-input   ████████████████▒░
-        █ cached ▒ stored ░ new
+input   ━━━━━━━━━━━━━━━━╍─
+        ━ cached  ╍ stored  ─ new
 5h       34% ━━━━━━━━━━━━━━━━  7d 12%
+
 turns   ▁▂▁▄▇▁▃▂▁▅▃  avg 59s
 edits   ▁▁▂▁▃▄▁▅▆▁▇  37 total
 results □■■□■×□■–□■  5 shipped
@@ -145,7 +160,7 @@ results □■■□■×□■–□■  5 shipped
 
 | Chart | Reads |
 |---|---|
-| `trend` | context fill at each change, on a fixed 0 to 100% scale; columns from 85% are red |
+| `trend` | context fill at each change, on a fixed 0 to 100% scale; columns from 85% are red; charts start at five points |
 | `input` | where the conversation's input tokens came from: the cache, newly stored in it, or neither |
 | `turns` · `edits` | how long each turn took and its clean edits, newest on the right |
 | `results` | `■` shipped a change, `□` answered, `–` interrupted, `×` failed or declined |

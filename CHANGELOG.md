@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+
+- A calmer now tab: one style of bar for context and each plan limit, the files changed this session,
+  and Mochi in a line, in short groups with space between them. The charts stay in the stats tab.
+- Stats charts wait for five points instead of drawing a stub, and the input bar is as slim as the
+  others, so it no longer runs into its legend.
+
 ## [1.12.0] - 2026-12-26
 
 ### Added

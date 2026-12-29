@@ -126,7 +126,8 @@ const limitsRow = (limits: readonly LimitWindow[], costNote: string, barWidth: n
   }
 }
 
-const costNoteFor = (view: MeterView): string =>
+/** The session's estimated cost where it is billed by use, else ''. */
+export const costNoteFor = (view: MeterView): string =>
   isMetered(view.provider) && view.measure?.costUsd !== undefined ? `${formatUsd(view.measure.costUsd)} est` : ''
 
 /**

@@ -274,12 +274,26 @@ describe('file tree pane', () => {
     mock.clock(on)
     mock.store(on)
     project(on)
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps(30) })
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...paneProps(30), placement: 'inline' } })
 
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
 
     await shows(ui, 'editing hooks/README.md')
     expect(await ui.find({ type: 'Text', text: 'config.yaml' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('a docked Now tab lists the changed files, unless the tree is off', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    project(on)
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps(60) })
+    await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
+    await shows(ui, 'changed')
+    await shows(ui, 'README.md')
+    await $.command.run(mochiCommand('files off'))
+    // The status line may still name the file; the list is gone.
+    expect(await ui.find({ type: 'Text', text: 'changed' })).toBeUndefined()
     await ui.unmount()
   })
 
@@ -289,7 +303,7 @@ describe('file tree pane', () => {
     project(on)
     on('turn.start', ($, e) => ({ turnId: e.turnId }))
     on('turn.complete', ($, e) => ({ text: e.answer }))
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps(30) })
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...paneProps(30), placement: 'inline' } })
 
     await $.turn.start({ text: 'fix it', turnId: 't1' })
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })

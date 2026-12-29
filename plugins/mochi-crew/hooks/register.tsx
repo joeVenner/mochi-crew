@@ -19,7 +19,7 @@ import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
 import { gutter, ruleFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
-import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -3147,8 +3147,9 @@ export const register: Register = (on, options) => {
           }
           // Above the prompt every row comes out of the conversation, so the pane stays short there.
           if (e.props.placement === 'inline' || e.props.placement === 'widget') return nowRows(view, columns, budget).map(hudRow)
-          const help = isTerminal && !e.props.isFocused ? 'ctrl+x then tab, then the key shown' : null
-          return overviewRows({ now: view, stats: await readStatsView(), mochi: await readMochiView(), help }, columns, budget).map(hudRow)
+          const help = isTerminal && !e.props.isFocused ? 'To use the keys: ctrl+x, then tab' : null
+          const files = isTreeShown ? changedFiles(await read($, treeTouched), focus) : []
+          return overviewRows({ now: view, files, mochi: await readMochiView(), help }, columns, budget).map(hudRow)
         }
         case 'stats':
           return statsRows(await readStatsView(), columns, budget).map(hudRow)

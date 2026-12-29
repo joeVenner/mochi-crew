@@ -841,7 +841,7 @@ describe('pane buttons', () => {
     mock.store(on)
     const mount = (placement: 'inline' | 'dock', bodyColumns: number) =>
       $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, placement, bodyColumns, scroll: { offset: 0, bodyRows: 60 } } })
-    const hasOverview = async (ui: { find: (q: { type: string; text: string }) => Promise<unknown> }) => (await ui.find({ type: 'Text', text: 'grows as work gets done' })) !== undefined
+    const hasOverview = async (ui: { find: (q: { type: string; text: string }) => Promise<unknown> }) => (await ui.find({ type: 'Text', text: 'To use the keys' })) !== undefined
     const docked = await mount('dock', 60)
     expect(await hasOverview(docked)).toBe(true)
     await docked.unmount()
