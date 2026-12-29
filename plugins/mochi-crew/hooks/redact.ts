@@ -6,7 +6,8 @@ export const MASK = '••••'
 /** A rule: what to find, and how to rewrite it with the secret part masked. */
 type Rule = { pattern: RegExp; replace: string | ((match: string, ...groups: unknown[]) => string) }
 
-const SECRET_NAME = '[A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|AUTH|CREDENTIALS?|COOKIE|SESSION)[A-Za-z0-9_]*'
+// Bounded, so a long run holding many of these words is not rescanned for each.
+const SECRET_NAME = '[A-Za-z0-9_]{0,64}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|AUTH|CREDENTIALS?|COOKIE|SESSION)[A-Za-z0-9_]{0,64}'
 const VALUE = `(?:"[^"]*"|'[^']*'|[^\\s;&|]+)`
 
 // A name holding one of these is taken to name a secret; `author` is not an auth value.

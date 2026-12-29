@@ -782,12 +782,13 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
-  test('tabs answer to 1-4; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
+  test('tabs answer to 1-5; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
     mock.clock(on)
     mock.store(on)
     const expected = {
       now: [], stats: [], files: ['diff:d', 'files:t'],
       mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
+      net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m'],
     } as const
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: PANE_PROPS })
@@ -795,7 +796,7 @@ describe('pane buttons', () => {
         await ui.press({ key: `tab-${tab}` })
         const drawn = (await ui.findAll({ type: 'Button' })).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
         expect(drawn).toEqual([
-          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tab-net:5', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
         ])
       }
       await ui.unmount()

@@ -88,8 +88,24 @@ export type TurnLedger = {
   settledTurnId?: string
 }
 
-/** The HUD's tabs: what is happening, charts, the file tree, and Mochi's own stats and care. */
-export type HudTab = 'now' | 'stats' | 'files' | 'mochi'
+/** The HUD's tabs: what is happening, charts, the file tree, Mochi's own stats and care, and the calls Claude makes. */
+export type HudTab = 'now' | 'stats' | 'files' | 'mochi' | 'net'
+
+/** Where a request goes: this machine or its network, outside, or unknown while a variable hides the host. */
+export type NetPlace = 'local' | 'external' | 'unknown'
+
+/** Which calls the Net tab lists. */
+export type NetFilter = 'all' | 'local' | 'external' | 'model' | 'mcp'
+
+/** What the Net tab shows. Only ids and choices: the calls themselves stay in the plugin's memory, as other plugins can read this. */
+export type NetView = {
+  readonly filter: NetFilter
+  /** The call picked with the keys; null follows the newest. */
+  readonly selected: number | null
+  readonly isOpen: boolean
+  /** The first line on screen of the open call. */
+  readonly line: number
+}
 
 /** How the pane shows the scene: sized to the pane, always small, or hidden. */
 export type SceneSetting = 'auto' | 'small' | 'off'
@@ -431,6 +447,12 @@ declare module 'claude-code' {
       hudTab: HudTab
       /** HUD: how the scene is shown (saved across sessions). */
       sceneSetting: SceneSetting
+      /** Net tab: what it shows. */
+      netView: NetView
+      /** Net tab: whether secrets show as they are (saved across sessions). */
+      isNetRaw: boolean
+      /** Net tab: counts up when a call changes, so an open tab redraws. */
+      netRevision: number
       /** Stats tab: this session's finished turns, oldest first. */
       history: readonly TurnSample[]
       /** Stats tab: the context fill (percent) at each change, oldest first. */

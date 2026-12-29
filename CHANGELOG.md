@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- A net tab (`5`): the calls Claude makes, like the Network tab in Chrome. It lists model requests and
+  what curl, wget, httpie, `gh`, WebFetch, WebSearch and MCP tools call, local services and outside
+  hosts alike, with status, size and time. `f` filters, `j` and `k` move, `o` opens a call with its
+  headers and bodies, and `m` shows secrets, which are masked until then. Kept in memory only.
+
 ### Changed
 
 - A calmer now tab: one style of bar for context and each plan limit, the files changed this session,

@@ -167,7 +167,7 @@ describe('session meter in the pane', () => {
     engine(on)
     await start($)
     await $.session.measure(measureEvent({ usd: 1 }))
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps(7) })
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps(8) })
     await ui.press({ key: 'tab-stats' })
     await shows(ui, ' 62% ')
     await shows(ui, '$1.00')

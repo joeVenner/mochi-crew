@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, HookFailure, ModelCompleteRequest, ModelCompleteResult, ModelForkResult, ModelUsage, Register, RenderSurface, SessionMeasureInput, Timer, ToolCallResult, TurnCompleteInput, UiPane } from 'claude-code'
+import type { EngineInterface, HookFailure, ModelCompleteRequest, ModelCompleteResult, ModelForkResult, ModelUsage, Register, RenderSurface, SessionMeasureInput, Timer, ToolCallResult, TurnCompleteInput, TurnStepResult, UiPane } from 'claude-code'
 
 import type { Bug, CacheTotals, Care, CrewStats, DiffView, FlashRating, FolderToggles, Gadget, HudTab, Journal, SceneSetting, TurnSample, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
 import type { Achievement, Facts } from './achievements'
@@ -20,6 +20,8 @@ import { gutter, ruleFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
 import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
+import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, watchBash, watchFetch, watchMcp, watchSearch } from './net'
+import type { NetRow } from './netView'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -282,6 +284,7 @@ const loadSaved = async ($: EngineInterface): Promise<void> => {
   await update($, isTreeOn, () => savedTreeOn !== false)
   await update($, hudTab, (): HudTab => (isHudTab(savedTab) ? savedTab : DEFAULT_TAB))
   await update($, sceneSetting, (): SceneSetting => (isSceneSetting(savedScene) ? savedScene : DEFAULT_SCENE))
+  await loadNet($)
   // Session-only state starts empty, also when a session restarts in the same process.
   await update($, bug, (): Bug | null => NO_BUG)
   await update($, turn, (): Turn | null => NO_TURN)
@@ -1026,6 +1029,7 @@ const resetConversation = async ($: EngineInterface): Promise<void> => {
   await update($, meterAlerts, (): readonly string[] => NO_ALERTS)
   await update($, meterMeasure, (): Measure | null => NO_MEASURE)
   await update($, contextTrail, (): readonly number[] => NO_TRAIL)
+  await clearNet($)
 }
 
 /** Toasts each heads-up the latest figures newly call for, once per crossing. */
@@ -2853,7 +2857,7 @@ export const register: Register = (on, options) => {
       await $.command.register({
         name,
         description: 'Open the Mochi crew pane, read the session journal or meter, show the file tree, quiz you on the project, set the session badge, change outfit, toggle sound',
-        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
+        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
       })
     }
     // The tree is read only for an open pane, so its first read waits for this one to open.
@@ -2916,6 +2920,36 @@ export const register: Register = (on, options) => {
     if (label === undefined) return next(e)
     return trackGadget($, { gadget: 'antenna', detail: safeDetail(label, 36), verb: 'calling', agentId: e.agentId }, () => next(e))
   }).catch(($, e, next) => next(e))
+
+  // The Net tab only watches. `tool.run` comes after the permission prompt, so waiting for you is not
+  // timed. No `.catch` here: a hook that fails is skipped by the engine, which keeps the run's own
+  // result, while a second `next` would refuse the call.
+  on('tool.run', { tool: 'Bash' }, ($, e, next) => watchBash($, e.command, e.agentId, () => next(e)))
+  on('tool.run', { tool: 'WebFetch' }, ($, e, next) => watchFetch($, e.url, e.agentId, () => next(e)))
+  on('tool.run', { tool: 'WebSearch' }, ($, e, next) => watchSearch($, e.query, e.agentId, () => next(e)))
+  on('tool.run', { tool: /^mcp__/ }, ($, e, next) => watchMcp($, e, () => next(e)))
+
+  // Every chunk of a model's answer goes on as it came; only the times and the result are noted.
+  on('turn.step', async function* ($, e, next) {
+    const watched = await beginModel($, e)
+    const stream = next(e)
+    if (watched === null) return yield* stream
+    let result: TurnStepResult | null = null
+    let hasStarted = false
+    try {
+      for await (const chunk of stream) {
+        if (!hasStarted && chunk.kind !== 'engine') {
+          hasStarted = true
+          noteFirstToken($, watched)
+        }
+        yield chunk
+      }
+      result = await stream.result
+      return result
+    } finally {
+      endModel($, watched, result)
+    }
+  })
 
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
@@ -2985,10 +3019,19 @@ export const register: Register = (on, options) => {
         { key: 'diff-up', hotkey: 'k', label: 'up', onPress: turnPage(-1) },
         ...(isTerminal && shownFile !== null ? [{ key: 'diff-open', hotkey: 'o', label: 'open', onPress: press(() => openInEditor($, undefined, shownFile, e.surface)) }] : []),
       ]
+    const netKeys = tab === 'net' ? await readNetKeys($) : null
+    const netControls: readonly PaneControl[] = netKeys === null ? [] : [
+      ...(netKeys.isOpen ? [] : [{ key: 'net-filter', hotkey: 'f', label: 'filter', onPress: press(() => stepFilter($)) }]),
+      { key: 'net-down', hotkey: 'j', label: 'down', onPress: press(() => moveNet($, 1)) },
+      { key: 'net-up', hotkey: 'k', label: 'up', onPress: press(() => moveNet($, -1)) },
+      { key: 'net-open', hotkey: 'o', label: netKeys.isOpen ? 'back' : 'open', onPress: press(() => openNet($)) },
+      { key: 'net-raw', hotkey: 'm', label: netKeys.isRaw ? 'mask secrets' : 'show secrets', onPress: press(() => toggleRaw($)) },
+    ]
     const controls: readonly PaneControl[] = [
       { key: 'tutor', hotkey: 'q', label: 'tutor', onPress: press(() => openTutor($)) },
       ...(isTerminal ? [{ key: 'scene', hotkey: 'v', label: 'scene', onPress: press(() => runMascotCommand($, 'scene')) }] : []),
       ...(tab === 'files' ? filesControls : []),
+      ...netControls,
       ...(tab === 'mochi' ? [
         { key: 'pet', hotkey: 'p', label: 'pet', onPress: press(() => react($, 'pet')) },
         { key: 'feed', hotkey: 'f', label: 'feed', onPress: press(() => react($, 'feed')) },
@@ -3119,6 +3162,11 @@ export const register: Register = (on, options) => {
       </Text>
     )
 
+    /** A call's row opens it; the other lines of the Net tab are plain. */
+    const netRow = ({ key, cells, callId }: NetRow) => callId === undefined
+      ? hudRow({ key, cells, rank: 0 })
+      : <Button key={key} plain onPress={press(() => openNet($, callId))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
+
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
     const readStatsView = async () =>
       ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history), totals: await read($, journal) })
@@ -3157,6 +3205,8 @@ export const register: Register = (on, options) => {
           return [openDiff === null ? await drawTree() : drawDiff(openDiff)]
         case 'mochi':
           return mochiRows(await readMochiView(), columns, budget).map(hudRow)
+        case 'net':
+          return (await readNetRows($, inner, budget, now)).map(netRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.
