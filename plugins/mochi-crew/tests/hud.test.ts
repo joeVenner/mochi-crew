@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Worker } from '../types'
-import { GUTTER, barCells, barWidthFor, column, comboBadge, crewSummary, gutter, ruleFor, vitalNote } from '../hooks/hud'
+import { GUTTER, barCells, barWidthFor, column, comboBadge, crewSummary, gutter, hudRule, hudWidthFor, ruleFor, vitalNote } from '../hooks/hud'
 import { missionCount } from '../hooks/missions'
 
 const worker = (id: string, type: string): Worker => ({ id, type, description: 'x', joinedAt: 0 })
@@ -30,7 +30,9 @@ describe('instrument panel layout', () => {
 
   test('bars fit the narrowest and widest panes', async () => {
     expect(barWidthFor(40)).toBe(17)
-    expect(barWidthFor(64)).toBe(24)
+    expect(barWidthFor(50)).toBe(24)
+    expect(barWidthFor(84)).toBe(53)
+    expect(barWidthFor(300)).toBe(72)
     expect(barWidthFor(20)).toBe(8)
     // gutter + value + gap + bar + note stays inside 40 columns
     expect(2 + GUTTER + 5 + barWidthFor(40) + 5).toBeLessThanOrEqual(40)
@@ -48,5 +50,12 @@ describe('instrument panel layout', () => {
     expect(vitalNote(16)).toBe('low')
     expect(vitalNote(25)).toBe('')
     expect(missionCount(['green'])).toBe('1/4')
+  })
+})
+
+describe('the HUD under the scene', () => {
+  test('keeps an even margin, gives it up in a narrow pane and stays centered in a wide one', async () => {
+    expect([44, 59, 60, 88, 200].map(hudWidthFor)).toEqual([44, 59, 56, 84, 110])
+    expect(hudRule(84)).toHaveLength(82)
   })
 })

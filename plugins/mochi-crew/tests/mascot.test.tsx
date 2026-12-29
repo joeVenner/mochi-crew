@@ -3,6 +3,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import { BUG_STALE_MS } from '../hooks/events'
+import { HUD_TABS } from '../hooks/hudSettings'
 import { activityLabel, fileName } from '../hooks/mascot'
 
 /** A typed `/mascot <args>` as the person would run it from the composer. */
@@ -783,13 +784,14 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
-  test('tabs answer to 1-5; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
+  test('tabs answer to 1-6; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
     mock.clock(on)
     mock.store(on)
     const expected = {
       now: [], stats: [], files: ['diff:d', 'files:t'],
       mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
       net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m'],
+      scratch: ['scratch-down:j', 'scratch-up:k', 'scratch-preview:p'],
     } as const
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: PANE_PROPS })
@@ -797,11 +799,25 @@ describe('pane buttons', () => {
         await ui.press({ key: `tab-${tab}` })
         const drawn = (await ui.findAll({ type: 'Button' })).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
         expect(drawn).toEqual([
-          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tab-net:5', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tab-net:5', 'tab-scratch:6', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+          ...(tab === 'scratch' && surface === 'terminal' ? ['scratch-open:o'] : []),
         ])
       }
       await ui.unmount()
     }
+  })
+
+  test('the menu keeps one width on every tab, so it never moves sideways', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, bodyColumns: 90 } })
+    for (const tab of HUD_TABS) {
+      await ui.press({ key: `tab-${tab}` })
+      const [scene, menu] = ((await ui.drawn()) as { children: readonly { type: string; props: { width?: unknown } }[] }).children
+      expect(scene?.type).toBe('Raster')
+      expect(menu?.props.width).toBe(86)
+    }
+    await ui.unmount()
   })
 
   test('v steps the scene from sized to small to hidden, and the choice is saved', async ($, on) => {

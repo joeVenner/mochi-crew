@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-29
+
+### Added
+
+- A scratch tab (`6`): the session's scratchpad as a live tree, newest first, and the other temp files
+  and folders Claude used, marked `gone` once deleted. `p` shows a file in the pane or opens a folder,
+  `o` opens it in your editor or in Finder. Secrets are masked and secret-looking files not shown.
+
+### Fixed
+
+- The menu under the scene stays in place when you switch tabs. It fills the pane with an even margin
+  on both sides, and so do the line under the tabs and the bars.
+
 ## [1.13.0] - 2026-12-29
 
 ### Added
