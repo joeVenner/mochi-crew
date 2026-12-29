@@ -13,6 +13,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and folders Claude used, marked `gone` once deleted. `p` shows a file in the pane or opens a folder,
   `o` opens it in your editor or in Finder. Secrets are masked and secret-looking files not shown.
 
+### Fixed
+
+- The menu under the scene stays in place when you switch tabs, instead of moving sideways with the
+  length of each tab's lines.
+
 ## [1.13.0] - 2026-12-29
 
 ### Added

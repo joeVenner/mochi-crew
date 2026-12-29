@@ -3264,7 +3264,8 @@ export const register: Register = (on, options) => {
 
     const control = (item: PaneControl) => <Button key={item.key} hotkey={item.hotkey} plain label={item.label} onPress={item.onPress} />
     const hud = (
-      <Box flexDirection="column" alignItems="flex-start" paddingX={1}>
+      // As wide as the pane on every tab: sized by its lines, the menu would move under the centered scene.
+      <Box flexDirection="column" alignItems="flex-start" paddingX={1} width="100%">
         <Text wrap="truncate-end">
           <Text color={isTrouble ? THEME.alert : ACCENT}>▍ </Text>
           <Text bold color={isTrouble ? THEME.alert : isTurnShown ? THEME.good : undefined}>{status}</Text>

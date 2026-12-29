@@ -3,6 +3,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import { BUG_STALE_MS } from '../hooks/events'
+import { HUD_TABS } from '../hooks/hudSettings'
 import { activityLabel, fileName } from '../hooks/mascot'
 
 /** A typed `/mascot <args>` as the person would run it from the composer. */
@@ -804,6 +805,19 @@ describe('pane buttons', () => {
       }
       await ui.unmount()
     }
+  })
+
+  test('the menu keeps one width on every tab, so it never moves sideways', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, bodyColumns: 90 } })
+    for (const tab of HUD_TABS) {
+      await ui.press({ key: `tab-${tab}` })
+      const [scene, menu] = ((await ui.drawn()) as { children: readonly { type: string; props: { width?: unknown } }[] }).children
+      expect(scene?.type).toBe('Raster')
+      expect(menu?.props.width).toBe('100%')
+    }
+    await ui.unmount()
   })
 
   test('v steps the scene from sized to small to hidden, and the choice is saved', async ($, on) => {
