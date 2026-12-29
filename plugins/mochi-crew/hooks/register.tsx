@@ -9,7 +9,7 @@ import { badgeTitleFor, endBadge, runBadgeCommand, startBadge } from './badge'
 import { mascotXAt, settle } from './behavior'
 import type { QuipEvent } from './events'
 import { activeQuip, dropStaleBug, isBugAlive, quipFor, spawnBug, squashBug, visibleBug } from './events'
-import { checksOf, isLookOnly } from './checks'
+import { checksOf, isLookOnly, isWorthTracking } from './checks'
 import type { CareEvent } from './care'
 import { FRESH_CARE, activeReaction, applyCare, careAt, feelingOf, parseCare } from './care'
 import { XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinished, pruneWorkers, rejoinWorker, workerCallEnded, workerCallStarted, workerEdited, workerFinished } from './crew'
@@ -375,7 +375,7 @@ const frameInput = async (
     hour: hourAt(now),
     feeling: feelingOf(careAt(wellbeing, now)),
     reaction: activeReaction(playing, now),
-    bug: visibleBug(loose, now),
+    bug: visibleBug(dropStaleBug(loose, now), now),
     turn: latestTurn,
     place: placeFor(badged?.tintId, isBadged),
   }
@@ -396,11 +396,18 @@ const markTurnAlive = ($: EngineInterface, now: number): void => {
   )
 }
 
-/** Clears a finished quip and reaction, so the HUD redraws without them. */
+/** Lets a stale bug go, so the HUD redraws without it; reads first, as it runs on every step. */
+const expireBug = async ($: EngineInterface, now: number): Promise<void> => {
+  const loose = await read($, bug)
+  if (loose !== null && dropStaleBug(loose, now) === null) await update($, bug, current => dropStaleBug(current, now))
+}
+
+/** Clears a finished quip and reaction and a stale bug, so the HUD redraws without them. */
 const expireTransients = async ($: EngineInterface, now: number): Promise<void> => {
   const [said, playing] = await Promise.all([read($, quip), read($, reaction)])
   if (said !== null && activeQuip(said, now) === null) await update($, quip, current => activeQuip(current, now))
   if (playing !== null && activeReaction(playing, now) === null) await update($, reaction, current => activeReaction(current, now))
+  await expireBug($, now)
 }
 
 /** Settles a finished or abandoned pose; reads first, and writes only when that changes it. */
@@ -420,6 +427,7 @@ const checkTurnWith = ($: EngineInterface, now: number, crew: readonly Worker[])
 const beat = async ($: EngineInterface): Promise<void> => {
   const now = await $.clock.now()
   await settleActivity($, now)
+  await expireBug($, now)
   await checkTurnWith($, now, await refreshCrew($, now))
   $.ui.invalidate('ui.render')
 }
@@ -704,8 +712,11 @@ const trackGadget = async (
 /** How a shell command went; a denied or non-shell call is `skipped` and scores nothing. */
 type CommandOutcome = 'failed' | 'passed' | 'skipped'
 
+/** What a settings hook that blocked a command leaves as its result: it never ran, so nothing broke. */
+const BLOCKED_BY_HOOK = /^\s*(?:<error>)?PreToolUse:\S+ hook (?:error|blocked)/
+
 const outcomeOf = (ran: ToolCallResult): CommandOutcome =>
-  ran.deny !== undefined ? 'skipped' : ran.isError === true ? 'failed' : 'passed'
+  ran.deny !== undefined || (ran.isError === true && BLOCKED_BY_HOOK.test(ran.text ?? '')) ? 'skipped' : ran.isError === true ? 'failed' : 'passed'
 
 /**
  * Journals a finished shell command, Claude's or a subagent's (the turn delegated it), and
@@ -752,7 +763,7 @@ const celebrateGreenTests = async ($: EngineInterface): Promise<void> => {
 /** A failed command lets a bug loose, unless one already is or the command only looked at something. */
 const releaseBug = async ($: EngineInterface, command: string, now: number): Promise<void> => {
   const checks = checksOf(command)
-  if (checks.length === 0 || isLookOnly(command)) return
+  if (!isWorthTracking(checks) || isLookOnly(command)) return
   let hasSpawned = false
   await update($, bug, current => {
     const next = spawnBug(current, { command: safeDetail(command, 20), checks }, now)
@@ -3058,7 +3069,8 @@ export const register: Register = (on, options) => {
     const crew = await read($, workers)
     const onStage = crew.filter(worker => worker.leftAt === undefined)
     const looseBug = await read($, bug)
-    const liveBug = isBugAlive(looseBug) ? looseBug : null
+    // Checked here too: a pane that was closed may draw before the next beat lets a stale one go.
+    const liveBug = isBugAlive(looseBug) ? dropStaleBug(looseBug, now) : null
     const isWorking = isThinking(currentTurn)
 
     /** The tree tab's rows, drawn from the last read; only this tab reads the tree's state. */

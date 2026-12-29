@@ -51,6 +51,13 @@ describe('reading output', () => {
     expect(read(`npm start & sleep 1; ${one} http://a.b; echo up`, '200\nup\n')).toEqual([[200]])
   })
 
+  test('a number in the body is not taken for the status', async () => {
+    const reply = (writeOut: string, output: string) => readReplies(parseCommand(`curl -s -w '${writeOut}' http://x.com/a`), output)[0]
+    expect(reply('%{http_code} %{content_type}', '{"m":"x 404 y"}200 application/json')).toMatchObject({ statuses: [200], body: '{"m":"x 404 y"}' })
+    expect(reply(' %{http_code} %{time_total}s', 'at 500 ms 201 0.123s')).toMatchObject({ statuses: [201], body: 'at 500 ms ' })
+    expect(reply('%{time_total} %{http_code}', '{}0.123 200')).toMatchObject({ statuses: [200], body: null })
+  })
+
   test('echoed text is not taken for the response', async () => {
     expect(readReplies(parseCommand('curl -s http://x.com/a || echo "server is down"'), 'server is down\n')[0]?.body).toBeNull()
   })

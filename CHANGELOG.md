@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-29
+
 ### Added
 
 - A net tab (`5`): the calls Claude makes, like the Network tab in Chrome. It lists model requests and
@@ -20,6 +22,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
   and Mochi in a line, in short groups with space between them. The charts stay in the stats tab.
 - Stats charts wait for five points instead of drawing a stub, and the input bar is as slim as the
   others, so it no longer runs into its legend.
+
+### Fixed
+
+- Mochi no longer says `fighting a bug` for a command a hook blocked, or for a one-off script nobody
+  will run again. A bug left alone for ten minutes now goes away even while a turn runs.
 
 ## [1.12.0] - 2026-12-26
 

@@ -2,6 +2,7 @@ import type { AgentStatus } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
+import { BUG_STALE_MS } from '../hooks/events'
 import { activityLabel, fileName } from '../hooks/mascot'
 
 /** A typed `/mascot <args>` as the person would run it from the composer. */
@@ -983,6 +984,33 @@ describe('bug battle', () => {
     expect(await ui.find({ type: 'Text', text: 'fighting a bug' })).toBeUndefined()
     const list = await $.command.run(mascotCommand('achievements'))
     expect(list.text).toContain('[x] Bug Squasher')
+    await ui.unmount()
+  })
+
+  test('a command a hook blocked, or a one-off script, releases no bug', async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    on('tool.call', { tool: 'Bash' }, (_$, e) => ({
+      result: {} as never, isError: true, text: e.command.startsWith('git') ? 'PreToolUse:Bash hook error: [guard.sh]: blocked this commit' : 'boom',
+    }))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
+    await $.tool.call({ tool: 'Bash', command: 'node - <<EOF\nthrow 1\nEOF' })
+    expect(await ui.find({ type: 'Text', text: 'fighting a bug' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('a bug nobody came back to leaves while Mochi idles', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.store(on)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: {} as never, text: 'boom', isError: true }))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: PANE_PROPS })
+    await $.tool.call({ tool: 'Bash', command: 'npm test' })
+    await statusShows(ui, 'fighting a bug · npm test')
+    await clock.advance(BUG_STALE_MS + 60_000)
+    // The test's terminal paints no scene, so nothing beats; any redraw must leave the bug out.
+    await ui.press({ key: 'tab-stats' })
+    expect(await ui.find({ type: 'Text', text: 'fighting a bug' })).toBeUndefined()
     await ui.unmount()
   })
 })
