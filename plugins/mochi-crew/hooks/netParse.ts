@@ -7,6 +7,12 @@ export type HttpRequest = {
   readonly tool: string
   readonly method: string
   readonly url: string
+  /** What the list shows in place of the path, for a tool that says a command and not an address. */
+  readonly label?: string
+  /** Values its options show to be secret, so they are hidden wherever the call is shown. */
+  readonly secrets?: readonly string[]
+  /** What it prints is itself a secret, with no name beside it to tell. */
+  readonly isSecretPrinted?: boolean
   readonly headers: readonly string[]
   readonly body: string | null
   /** The file the response body is written to, when it is not the output. */
@@ -17,6 +23,7 @@ export type HttpRequest = {
   readonly hasHeadersInOutput: boolean
   readonly isLoop: boolean
   readonly isCaptured: boolean
+  readonly isPiped?: boolean
   readonly isBackground?: boolean
 }
 
@@ -113,7 +120,7 @@ const withoutRedirects = (words: readonly string[]): { readonly args: readonly s
   return { args, file }
 }
 
-type Shared = Pick<HttpRequest, 'isLoop' | 'isCaptured' | 'isBackground'>
+type Shared = Pick<HttpRequest, 'isLoop' | 'isCaptured' | 'isPiped' | 'isBackground'>
 
 /** curl's arguments split at `--next`, which starts a request with options of its own. */
 const nextGroups = (args: readonly string[]): readonly (readonly string[])[] => {
@@ -222,6 +229,107 @@ const ghRequests = (words: readonly string[], shared: Shared): readonly HttpRequ
   })]
 }
 
+/** The leading words of a command line, up to its first option: `repos pr create`. */
+const leadingWords = (args: readonly string[]): readonly string[] => {
+  const end = args.findIndex(arg => arg.startsWith('-'))
+  return end < 0 ? args : args.slice(0, end)
+}
+
+const isHelp = (args: readonly string[]): boolean => args.includes('--help') || args.includes('-h')
+
+/** `az` commands that only read or set things on this machine. */
+const AZ_LOCAL = /^(?:config|configure|extension|version|find|interactive|cache|cloud|bicep|logout|account (?:show|set|clear|list)|devops configure)(?= |$)/
+const AZ_GLOBAL_VALUE = /^(?:-o|--(?:output|query|subscription))$/
+const AZ_GLOBAL = /^(?:-o.+|--(?:output|query|subscription)=.*|--(?:only-show-errors|debug|verbose))$/
+
+/** Where the command starts, past options that may stand before it: `az -o json repos …`. */
+const globalsEnd = (args: readonly string[]): number => {
+  let at = 0
+  while (AZ_GLOBAL_VALUE.test(args[at] ?? '') || AZ_GLOBAL.test(args[at] ?? '')) at += AZ_GLOBAL_VALUE.test(args[at] ?? '') ? 2 : 1
+  return at
+}
+const AZ_DEVOPS = /^(?:repos|pipelines|boards|artifacts|devops)$/
+
+const AZ_SECRET_OPTION = /^--?[\w-]*(?:password|secret|token|key|connection-string|key-value)$/
+const AZ_SECRET_PRINTED = /\bsecret (?:show|download)\b|\bget-access-token\b|\bcredentials?\b|\bkeys?\b|\bconnection-string\b|\blist-(?:keys|connection-strings|publishing-\w+)\b|\bcreate-for-rbac\b|\bappsettings\b|\bgenerate-sas\b|\/list\w*(?:Keys|Secrets|Credentials|Sas)\b|\/config\/\w+\/list\b|\.vault\.azure\.net\/secrets\//
+
+/** The secret values among an `az` command's options. `-p` is a password to a login and a project elsewhere. */
+const azSecrets = (command: string, args: readonly string[]): readonly string[] => args.flatMap((arg, at) => {
+  const equals = arg.startsWith('--') ? arg.indexOf('=') : -1
+  const name = equals < 0 ? arg : arg.slice(0, equals)
+  const isSecret = AZ_SECRET_OPTION.test(name) || (name === '-p' && /\blogin$/.test(command)) || (name === '--value' && /\b(?:secret|variable)\b/.test(command))
+  return isSecret ? [equals < 0 ? args[at + 1] ?? '' : arg.slice(equals + 1)] : []
+}).filter(value => !value.startsWith('-'))
+
+/** Azure's own CLI. It does not print the address it calls, so a row says the service and the command. */
+const azRequests = (words: readonly string[], shared: Shared): readonly HttpRequest[] => {
+  const { args, file } = withoutRedirects(words)
+  const verbs = leadingWords(args.slice(globalsEnd(args)))
+  const command = verbs.join(' ')
+  const secrets = azSecrets(command, args)
+  const about = verbs[0] === 'rest' ? optionValue(args, ['--url', '--uri', '-u']) ?? '' : command
+  const isSecretPrinted = (!shared.isCaptured || shared.isPiped === true) && (AZ_SECRET_PRINTED.test(about) || args.includes('--expose-token'))
+  return azCalls(args, verbs, command, file, shared).map(request => ({ ...request, ...(secrets.length === 0 ? {} : { secrets }), ...(isSecretPrinted ? { isSecretPrinted } : {}) }))
+}
+
+const azCalls = (args: readonly string[], verbs: readonly string[], command: string, file: string | null, shared: Shared): readonly HttpRequest[] => {
+  if (command === '' || (AZ_LOCAL.test(command) && !args.includes('--refresh')) || isHelp(args)) return []
+  if (command === 'rest') {
+    const url = optionValue(args, ['--url', '--uri', '-u'])
+    const body = optionValue(args, ['--body', '-b']) ?? null
+    return url === undefined ? [] : [plain('az', (optionValue(args, ['--method', '-m']) ?? 'GET').toUpperCase(), url.startsWith('/') ? `https://management.azure.com${url}` : url, shared, { body, outFile: file })]
+  }
+  if (!AZ_DEVOPS.test(verbs[0] ?? '')) return [plain('az', 'AZ', `https://azure.com/${command}`, shared, { label: command, outFile: file })]
+  const base = (optionValue(args, ['--organization', '--org']) ?? 'https://dev.azure.com').replace(/\/+$/, '')
+  if (command === 'devops invoke') {
+    const path = [optionValue(args, ['--area']), optionValue(args, ['--resource'])].filter(part => part !== undefined).join('/')
+    return [plain('az', (optionValue(args, ['--http-method']) ?? 'GET').toUpperCase(), `${base}/${path}`, shared, { label: path, outFile: optionValue(args, ['--out-file']) ?? file })]
+  }
+  // Which one, and what it is set to: `repos pr update 341 completed` is a merge.
+  const [id, status] = [optionValue(args, ['--id']), optionValue(args, ['--status'])]
+  const about = [command, id, status].filter(part => part !== undefined).join(' ')
+  const label = command === 'repos pr update' && id !== undefined && status !== undefined ? `pr ${id} → ${status}` : about.replace(/^repos /, '')
+  return [plain('az', 'AZ', `${base}/${about}`, shared, { label, outFile: file })]
+}
+
+const GIT_REMOTE = /^(?:push|fetch|pull|clone|ls-remote)$/
+/** git options before its command, and options of the remote commands, whose value is the next word. */
+const GIT_GLOBAL_VALUE = /^(?:-[Cc]|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env))$/
+const GIT_LONG_VALUE = /^--(?:branch|config|depth|deepen|jobs|origin|push-option|receive-pack|upload-pack|repo|reference|separate-git-dir|server-option|shallow-since|shallow-exclude|strategy|strategy-option|template|filter|refmap|negotiation-tip)$/
+/** The short options of each command that take a value: `-u` is one for a clone and a switch for a push. */
+const GIT_SHORT_VALUES: Readonly<Record<string, string>> = { push: 'o', fetch: 'jo', pull: 'sXjo', clone: 'bcjou', 'ls-remote': 'o' }
+
+/** Whether the next word is this option's value; one written onto its option, as in `-Xtheirs`, takes no other. */
+const takesNext = (verb: string, option: string): boolean => {
+  const letters = GIT_SHORT_VALUES[verb] ?? ''
+  return GIT_LONG_VALUE.test(option) || (/^-[a-zA-Z]+$/.test(option) && [...option].findIndex(letter => letters.includes(letter)) === option.length - 1)
+}
+
+/** A remote as an address: a name stays a name, `git@host:path` becomes a URL, a folder is none. */
+const gitAddress = (remote: string): string | null => {
+  if (/^file:|^[./~]/.test(remote)) return null
+  const scp = /^(?:[^/@:]+@)?([^/:]+):(?!\/\/)(.+)$/.exec(remote)
+  return scp === null ? remote : `ssh://${scp[1]}/${scp[2]}`
+}
+
+/** A git command that talks to a remote. A remote's name is shown as it stands: its address is not in the command. */
+const gitRequests = (words: readonly string[], shared: Shared): readonly HttpRequest[] => {
+  const { args } = withoutRedirects(words)
+  let at = 0
+  while (args[at]?.startsWith('-') === true) at += GIT_GLOBAL_VALUE.test(args[at] ?? '') ? 2 : 1
+  const verb = args[at] ?? ''
+  const rest = args.slice(at + 1)
+  const named = rest.filter((arg, index) => !arg.startsWith('-') && !takesNext(verb, rest[index - 1] ?? ''))
+  // `ls-remote -h origin` asks for heads, not for help.
+  const wantsHelp = isHelp(verb === 'ls-remote' && named.length > 0 ? rest.filter(arg => arg !== '-h') : rest)
+  if (!GIT_REMOTE.test(verb) || wantsHelp || rest.includes('--get-url')) return []
+  if (verb === 'clone' && named.length === 0) return []
+  const address = gitAddress(named[0] ?? optionValue(rest, ['--repo']) ?? (rest.includes('--all') ? 'all remotes' : 'origin'))
+  if (address === null) return []
+  const what = [verb, ...(verb === 'clone' ? [] : named.slice(1))].join(' ')
+  return [plain('git', 'GIT', `${address}${address.includes('/') ? ' ' : '/'}${what}`, shared, { label: what })]
+}
+
 const SCRIPT_RUNNER = /^(?:python[\d.]*|node|deno|bun|ruby|tsx)$/
 const SCRIPT_HTTP = /\brequests\.|\bhttpx\b|\burllib|\bfetch\(|\baxios\b|\baiohttp\b|\bhttp\.client\b|\bNet::HTTP\b/
 const SCRIPT_URL = /https?:\/\/[^\s"'`<>)\\]+/g
@@ -235,24 +343,26 @@ const scriptRequests = (program: string, words: readonly string[], stdin: string
   return first === undefined ? [] : [plain(program, 'SCRIPT', first, shared, { body: urls.length > 1 ? urls.join('\n') : null })]
 }
 
-const requestsIn = ({ words, stdin, isLoop, isCaptured, isBackground }: ShellPart): readonly HttpRequest[] => {
+const requestsIn = ({ words, stdin, isLoop, isCaptured, isPiped, isBackground }: ShellPart): readonly HttpRequest[] => {
   const [path = '', ...args] = words
   const program = path.split('/').pop() ?? ''
-  const shared: Shared = { isLoop, isCaptured, ...(isBackground === true ? { isBackground } : {}) }
+  const shared: Shared = { isLoop, isCaptured, ...(isPiped === true ? { isPiped } : {}), ...(isBackground === true ? { isBackground } : {}) }
   if (program === 'curl') return curlRequests(args, stdin, shared)
   if (program === 'wget') return wgetRequests(args, shared)
   if (program === 'http' || program === 'https' || program === 'xh') return httpieRequests(program, args, shared)
   if (program === 'gh') return ghRequests(args, shared)
+  if (program === 'az') return azRequests(args, shared)
+  if (program === 'git') return gitRequests(args, shared)
   return SCRIPT_RUNNER.test(program) ? scriptRequests(program, args, stdin, shared) : []
 }
 
 /** Commands that print nothing when they work, and the words a loop is made of. */
 const SILENT: ReadonlySet<string> = new Set(['cd', 'sleep', 'true', ':', 'set', 'for', 'done', 'fi', 'mkdir', 'source', '.', 'unset', 'wait'])
 
-/** Reads the HTTP requests a shell command makes, without running anything. */
+/** Reads the requests a shell command makes, without running anything. */
 export const parseCommand = (command: string): ParsedCommand => {
   // Most commands make no request; this look costs next to nothing.
-  if (!/\b(?:curl|wget|https?|xh|gh)\b/.test(command)) return { requests: [], isOutputOwn: false, partCount: 0 }
+  if (!/\b(?:curl|wget|https?|xh|gh|az)\b/.test(command) && !(/\bgit\b/.test(command) && /\b(?:push|fetch|pull|clone|ls-remote)\b/.test(command))) return { requests: [], isOutputOwn: false, partCount: 0 }
   const parts = shellParts(command)
   const read = parts.map(part => ({ part, requests: requestsIn(part) }))
   const isEchoOwn = ({ words }: ShellPart): boolean => words[0] === 'echo' && words.slice(1).join('').trim() === ''

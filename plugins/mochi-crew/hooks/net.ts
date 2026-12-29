@@ -104,11 +104,12 @@ const bashOutput = (ran: ToolCallResult | null): { readonly text: string; readon
 }
 
 /** Tools whose exit says whether the request itself worked; curl's does not, unless asked. */
-const EXIT_TELLS: ReadonlySet<string> = new Set(['gh', 'wget'])
+const EXIT_TELLS: ReadonlySet<string> = new Set(['gh', 'wget', 'az', 'git'])
 
 const bashOutcome = (request: HttpRequest, reply: HttpReply, isAlone: boolean, isError: boolean): NetCall['outcome'] => {
   if (reply.statuses.length > 0) return outcomeOfStatuses(reply.statuses)
-  if (!isAlone) return 'done'
+  // The shell does not wait for what it puts in the background, so its exit says nothing of it.
+  if (!isAlone || request.isBackground === true) return 'done'
   return isError ? 'failed' : EXIT_TELLS.has(request.tool) ? 'ok' : 'done'
 }
 
@@ -174,7 +175,7 @@ export async function watchBash($: EngineInterface, command: string, agentId: st
     return parsed.requests.map((request): NewCall => {
       const { place, where, path } = targetOf(request.url)
       return {
-        kind: 'http', method: request.method, place, where, name: path, url: request.url, startedAt, isTimeOwn: parsed.partCount === 1,
+        kind: 'http', method: request.method, place, where, name: request.label ?? path, url: request.url, startedAt, isTimeOwn: parsed.partCount === 1 && request.isBackground !== true,
         requestHeaders: request.headers, requestBody: request.body === null ? null : netText(request.body), command: netText(command),
         ...(agentId === undefined ? {} : { agentId }),
       }
