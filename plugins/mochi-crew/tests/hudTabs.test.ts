@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { TurnSample, Worker } from '../types'
+import type { LimitWindow, TurnSample, Worker } from '../types'
 import { ACHIEVEMENTS } from '../hooks/achievements'
 import { MAX_VISIBLE_WORKERS } from '../hooks/crew'
 import { EMPTY_CACHE } from '../hooks/meter'
@@ -26,9 +26,10 @@ const meter = (over: Partial<MeterView> = {}): MeterView => ({
   isCold: false,
   ...over,
 })
-const sample = (edits: number): TurnSample => ({ outcome: 'answer', durationMs: 1000, edits })
+const sample = (edits: number, over: Partial<TurnSample> = {}): TurnSample => ({ turnId: 't', outcome: 'answer', durationMs: 1000, edits, ...over })
+const NO_TOTALS = { turns: 0, workingMs: 0, commands: 0, failedCommands: 0, greenRuns: 0 }
 const stats = (over: Partial<StatsView> = {}): StatsView => ({
-  meter: meter(), contextTrail: [10, 20, 40, 60, 90], history: [sample(2), sample(0)], totals: { turns: 2, edits: 2, shipped: 1, workingMs: 2000 }, ...over,
+  meter: meter(), history: [sample(2), sample(0)], totals: { turns: 2, workingMs: 2000, commands: 3, failedCommands: 1, greenRuns: 1 }, now: 1000, ...over,
 })
 const now = (over: Partial<NowView> = {}): NowView => ({
   bug: { command: 'npm test', checks: ['npm test'], spawnedAt: 0 },
@@ -153,43 +154,161 @@ describe('nowRows', () => {
 })
 
 describe('statsRows', () => {
-  const groupSize = (rows: readonly HudRow[], prefix: string): number => rows.filter(r => r.key.startsWith(prefix)).length
+  const HOUR = 3_600_000
+  const OUTCOMES = ['answer', 'answer', 'aborted', 'error'] as const
+  /** A long, varied history: every outcome, unknown context here and there, long durations. */
+  const turnsOf = (count: number): readonly TurnSample[] => Array.from({ length: count }, (_, i) => sample(i % 3, {
+    turnId: `t${i}`,
+    outcome: OUTCOMES[i % 4] ?? 'answer',
+    durationMs: 1000 + i * 9000,
+    costUsd: i * 1234,
+    ...(i % 7 === 3 ? {} : { contextPercent: (i * 5) % 101 }),
+  }))
+  const limits = [{ kind: 'five_hour', percentUsed: 20, resetsAt: 1000 + 3 * HOUR }, { kind: 'seven_day', percentUsed: 80 }]
+  const planned = (windows: readonly LimitWindow[] = limits, over: Partial<MeterView> = {}): MeterView =>
+    meter({ provider: 'subscription', measure: { tokens: 620_000, window: 1_000_000, percent: 62, limits: windows, costUsd: 4.12 }, ...over })
+  const unreported = { turns: 3, read: 0, write: 0, uncached: 90_000, output: 1 }
+  const rowOf = (rows: readonly HudRow[], key: string): HudRow | undefined => rows.find(r => r.key === key)
+  /** A turn row's bars: what sits between its label and its note. */
+  const barsOf = (r: HudRow | undefined): string => r?.cells.slice(1).filter(cell => !cell.text.startsWith('  ')).map(cell => cell.text).join('') ?? ''
+  const CHARTS = ['turn-context', 'turn-time', 'turn-edits', 'turn-result']
 
   test('says so before there is anything to chart', async () => {
-    const empty = stats({ meter: meter({ measure: null, cache: EMPTY_CACHE }), contextTrail: [], history: [] })
+    const empty = stats({ meter: meter({ measure: null, cache: EMPTY_CACHE }), history: [], totals: NO_TOTALS })
     expect(keysOf(statsRows(empty, 60, 10))).toEqual(['stats-empty'])
   })
 
-  test('too few context points draw no trend; unreported cache draws no mix', async () => {
-    const rows = statsRows(stats({ contextTrail: [50, 52, 60, 61], meter: meter({ cache: { turns: 3, read: 0, write: 0, uncached: 90_000, output: 1 } }) }), 60, 30)
-    expect(groupSize(rows, 'context-chart-')).toBe(0)
-    expect(groupSize(rows, 'cache-')).toBe(0)
-  })
-
-  test('the chart and the bar with its legend stay whole or go, within every budget', async () => {
-    for (const columns of [30, 60]) {
-      for (const budget of BUDGETS) {
-        const rows = statsRows(stats(), columns, budget)
-        expect(rows.length).toBeLessThanOrEqual(budget)
-        expect([0, 3]).toContain(groupSize(rows, 'context-chart-'))
-        expect([0, 2]).toContain(groupSize(rows, 'cache-'))
-      }
-    }
-    const all = statsRows(stats(), 60, 30)
-    expect([groupSize(all, 'context-chart-'), groupSize(all, 'cache-')]).toEqual([3, 2])
-  })
-
-  test('history rows summarize the turns, and long, huge histories stay in the pane', async () => {
+  test('a tall pane shows three groups with air between them', async () => {
     const rows = statsRows(stats(), 60, 30)
-    expect(textOf(rows.find(r => r.key === 'edits'))).toContain('2 total')
-    expect(textOf(rows.find(r => r.key === 'results'))).toContain('1 shipped')
-    const history = Array.from({ length: 60 }, () => ({ outcome: 'answer' as const, durationMs: 1e7, edits: 1e4 }))
-    const contextTrail = Array.from({ length: 60 }, (_, i) => i * 3)
-    for (const columns of [30, 60, 200]) {
-      for (const r of statsRows(stats({ history, contextTrail }), columns, 30)) {
-        if (['turns', 'edits', 'results', 'context-chart-1', 'cache-mix'].includes(r.key)) expect(textOf(r).length).toBeLessThanOrEqual(columns)
+    expect(keysOf(rows)).toEqual([
+      'head-limits', 'meter-context', 'meter-cost', 'meter-cache', 'gap-1',
+      'head-turns', 'turn-time', 'turn-edits', 'turn-result', 'turn-legend', 'gap-2', 'session',
+    ])
+    expect(textOf(rowOf(rows, 'head-limits'))).toBe('LIMITS  opus 5.5 · api key')
+    expect(textOf(rowOf(rows, 'session'))).toBe('SESSION  2 turns in 2s · 3 commands, 1 failed')
+    expect(textOf(rowOf(statsRows(stats(), 80, 30), 'session'))).toBe('SESSION  2 turns in 2s · 3 commands, 1 failed · 1 test pass')
+  })
+
+  test('no budget is exceeded, keys stay unique, and headings are all there or all gone', async () => {
+    for (const view of [stats(), stats({ meter: planned(), history: turnsOf(60) })]) {
+      for (const columns of [30, 60, 110]) {
+        for (const budget of BUDGETS) {
+          const keys = keysOf(statsRows(view, columns, budget))
+          expect(keys.length).toBeLessThanOrEqual(budget)
+          // The totals and the legend go before the headings do.
+          if (!keys.some(key => key.startsWith('head-'))) expect(keys.filter(key => key === 'session' || key === 'turn-legend')).toEqual([])
+          expect(new Set(keys).size).toBe(keys.length)
+          expect([0, 2]).toContain(keys.filter(key => key.startsWith('head-')).length)
+          // Without its heading the context chart would read as a second gauge.
+          if (!keys.includes('head-turns')) expect(keys).not.toContain('turn-context')
+        }
       }
     }
+  })
+
+  test('every chart row has one column per shown turn', async () => {
+    for (const [columns, width] of [[30, 8], [60, 25], [110, 75]] as const) {
+      for (const count of [5, 12, 60]) {
+        const rows = statsRows(stats({ history: turnsOf(count) }), columns, 30)
+        for (const key of CHARTS) expect(barsOf(rowOf(rows, key))).toHaveLength(Math.min(count, width))
+      }
+    }
+  })
+
+  test('the notes and heading describe the turns shown, not the older ones', async () => {
+    const old = Array.from({ length: 35 }, () => sample(100, { outcome: 'error', durationMs: 9e6, contextPercent: 99 }))
+    const recent = Array.from({ length: 25 }, () => sample(1, { contextPercent: 40 }))
+    const rows = statsRows(stats({ history: [...old, ...recent] }), 60, 30)
+    expect(textOf(rowOf(rows, 'head-turns'))).toBe('LAST 25 TURNS  old → new')
+    expect(textOf(rowOf(rows, 'turn-context'))).toContain('peak 40%')
+    expect(textOf(rowOf(rows, 'turn-time'))).toContain('avg 1s · max 1s')
+    expect(textOf(rowOf(rows, 'turn-edits'))).toContain('25 total')
+    expect(textOf(rowOf(rows, 'turn-result'))).toContain('  25 shipped')
+    expect(textOf(rowOf(rows, 'turn-result'))).not.toContain('failed')
+    expect(textOf(rowOf(rows, 'turn-legend'))).not.toContain('failed')
+  })
+
+  test('fewer than five turns draw no bars, only the result strip', async () => {
+    for (let count = 1; count < 5; count += 1) {
+      const rows = statsRows(stats({ history: Array.from({ length: count }, () => sample(1, { contextPercent: 30 })) }), 60, 30)
+      expect(textOf(rowOf(rows, 'turn-context'))).toBe('context peak 30%')
+      expect(textOf(rowOf(rows, 'turn-time'))).toBe('time    avg 1s · max 1s')
+      expect(textOf(rowOf(rows, 'turn-edits'))).toBe(`edits   ${count} total`)
+      expect(barsOf(rowOf(rows, 'turn-result'))).toBe('■'.repeat(count))
+      expect(textOf(rowOf(rows, 'head-turns'))).toBe(count === 1 ? 'LAST TURN' : `LAST ${count} TURNS`)
+    }
+  })
+
+  test('no context figure at all leaves the context chart out', async () => {
+    expect(keysOf(statsRows(stats(), 60, 30))).not.toContain('turn-context')
+  })
+
+  test('a note that does not fit is dropped whole, and every row stays in the pane', async () => {
+    const history = Array.from({ length: 60 }, (_, i) => sample(1000, { durationMs: 1e7, contextPercent: i, outcome: i % 2 === 0 ? 'error' : 'aborted' }))
+    const view = stats({ meter: planned(), history, totals: { turns: 999, workingMs: 1e9, commands: 999, failedCommands: 99, greenRuns: 99 } })
+    for (let columns = 30; columns <= 110; columns += 1) {
+      const rows = statsRows(view, columns, 30)
+      for (const r of rows) expect(textOf(r).length).toBeLessThanOrEqual(columns)
+      const noteOf = (key: string): string => rowOf(rows, key)?.cells.at(-1)?.text ?? ''
+      const time = noteOf('turn-time')
+      if (time.startsWith('  ')) expect(['  avg 2h 46m · max 2h 46m', '  avg 2h 46m', '  max 2h 46m']).toContain(time)
+      const edits = noteOf('turn-edits')
+      if (edits.startsWith('  ')) expect(edits).toMatch(/^  \d+000 total$/)
+    }
+    expect(textOf(rowOf(statsRows(view, 30, 30), 'turn-time'))).not.toContain('·')
+  })
+
+  test('each plan window gets a gauge as long as the context one, red from 90%', async () => {
+    const windows = [{ kind: 'five_hour', percentUsed: 89 }, { kind: 'seven_day', percentUsed: 90 }, { kind: 'spend_limit', percentUsed: 120 }]
+    const rows = statsRows(stats({ meter: planned(windows) }), 60, 30)
+    const keys = ['limit-five_hour', 'limit-seven_day', 'limit-spend_limit']
+    expect(keysOf(rows).filter(key => key.startsWith('limit-'))).toEqual(keys)
+    const barOf = (key: string): number => textOf(rowOf(rows, key)).replace(/[^━]/g, '').length
+    for (const key of keys) expect(barOf(key)).toBe(barOf('meter-context'))
+    expect(keys.map(key => rowOf(rows, key)?.cells[1]?.tone)).toEqual(['strong', 'alert', 'alert'])
+    expect(textOf(rowOf(rows, 'limit-seven_day'))).toContain('7d       90% ')
+  })
+
+  test('no dollars on a plan or an undetermined sign-in; a gateway keeps the estimate beside its limit', async () => {
+    for (const provider of ['subscription', 'anthropic', 'unknown'] as const) {
+      const rows = statsRows(stats({ meter: planned(limits, { provider }), history: turnsOf(6) }), 110, 30)
+      expect(keysOf(rows)).not.toContain('meter-cost')
+      expect(rows.map(textOf).join('')).not.toContain('$')
+    }
+    const gateway = statsRows(stats({ meter: planned([{ kind: 'spend_limit', percentUsed: 63 }], { provider: 'gateway' }) }), 60, 30)
+    expect(textOf(rowOf(gateway, 'meter-cost'))).toBe('cost    $4.12 est')
+  })
+
+  test('the reset time shows only while it is ahead', async () => {
+    const note = (resetsAt?: number): string => {
+      const windows = [{ kind: 'five_hour', percentUsed: 10, ...(resetsAt === undefined ? {} : { resetsAt }) }]
+      return textOf(rowOf(statsRows(stats({ meter: planned(windows) }), 60, 30), 'limit-five_hour'))
+    }
+    expect(note(1000 + 3 * HOUR)).toContain('  resets in 3h')
+    expect(note(1000 + 75 * HOUR)).toContain('  resets in 3d3h')
+    for (const resetsAt of [undefined, 1000, 5]) expect(note(resetsAt)).not.toContain('resets')
+  })
+
+  test('the shortest pane keeps context, then the fullest window', async () => {
+    const view = stats({ meter: planned(), history: turnsOf(8) })
+    expect(keysOf(statsRows(view, 60, 1))).toEqual(['meter-context'])
+    expect(keysOf(statsRows(view, 60, 2))).toEqual(['meter-context', 'limit-seven_day'])
+  })
+
+  test('an unreported cache keeps its alert row', async () => {
+    const bare = stats({ meter: meter({ cache: unreported }) })
+    expect(keysOf(statsRows(bare, 60, 2))).toEqual(['meter-context', 'meter-cache'])
+    expect(rowOf(statsRows(bare, 60, 2), 'meter-cache')?.cells.at(-1)?.tone).toBe('alert')
+    expect(keysOf(statsRows(stats(), 60, 2))).toEqual(['meter-context', 'meter-cost'])
+  })
+
+  test('context growth and cost per turn follow three steps of history', async () => {
+    const history = [10, 16, 22, 28].map((contextPercent, i) => sample(0, { contextPercent, costUsd: 1 + i / 2 }))
+    const rows = statsRows(stats({ history }), 80, 30)
+    expect(textOf(rowOf(rows, 'meter-context'))).toContain('620k/1M · +6% a turn')
+    expect(textOf(rowOf(rows, 'meter-cost'))).toBe('cost    $4.12 est · $0.50 a turn')
+    const short = statsRows(stats({ history: history.slice(1) }), 80, 30)
+    expect(short.map(textOf).join('')).not.toContain('a turn')
   })
 })
 

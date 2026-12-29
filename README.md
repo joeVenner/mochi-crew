@@ -140,30 +140,36 @@ changed register.tsx  hooks
 level    12  ━━━━━━━━━━━━━━━━  7/100
 ```
 
-**`2` stats**: the [session meter](#session-meter) with charts over this session's turns.
+**`2` stats**: how close you are to a limit, how the latest turns went, and the session's totals. The
+first group is the [session meter](#session-meter).
 
 ```
-model   opus 5.5  plan
-context  62% ━━━━━━━━━━━━━━━━  620k/1M
-trend          ▁▅      of 100%
-             ▂▅██  ▃▇
-        ▁▂▃▅▇████▅▇██
-cache   91%  warm 4m more
-input   ━━━━━━━━━━━━━━━━╍─
-        ━ cached  ╍ stored  ─ new
-5h       34% ━━━━━━━━━━━━━━━━  7d 12%
+LIMITS  opus 5.5 · plan
+context  62% ━━━━━━━━━━━━━━━━━━━━  124k/200k · +10% a turn
+5h       41% ━━━━━━━━━━━━━━━━━━━━  resets in 2h10m
+7d       18% ━━━━━━━━━━━━━━━━━━━━  resets in 3d3h
+cache    87% reused  warm 48m more
 
-turns   ▁▂▁▄▇▁▃▂▁▅▃  avg 59s
-edits   ▁▁▂▁▃▄▁▅▆▁▇  37 total
-results □■■□■×□■–□■  5 shipped
+LAST 12 TURNS  old → new
+context ▁▁▂▂▃▄▄▅▅▂▃▅  peak 71%
+time    ▁▄▂▁▆▂▄▁▂▇▁▃  avg 2m 15s · max 6m 40s
+edits   ▂▄▁▁▇▁▃▁▁▆▁▂  37 total
+result  ■■□–■■■□×■■■  8 shipped · 1 failed · 1 stopped
+        ■ shipped  □ answer  – stopped  × failed
+
+SESSION  12 turns in 27m · 48 commands, 3 failed · 5 test passes
 ```
+
+Each column is one turn, the same one on every row, so reading down a column tells that turn's story.
+The notes on the right count only the turns shown. Bars start at five turns.
 
 | Chart | Reads |
 |---|---|
-| `trend` | context fill at each change, on a fixed 0 to 100% scale; columns from 85% are red; charts start at five points |
-| `input` | where the conversation's input tokens came from: the cache, newly stored in it, or neither |
-| `turns` · `edits` | how long each turn took and its clean edits, newest on the right |
-| `results` | `■` shipped a change, `□` answered, `–` interrupted, `×` failed or declined |
+| `context` | context fill when the turn ended, on a fixed 0 to 100% scale; red from 85%, `·` when not reported |
+| `time` · `edits` | how long the turn took and its clean edits, scaled to the largest shown |
+| `result` | `■` shipped a change, `□` answered, `–` stopped by you, `×` failed or declined |
+
+A short pane drops the totals and the legend first, then the headings, and keeps the limits longest.
 
 **`3` files**: the [file tree](#file-tree), with the whole tab to itself. Press `d` to read the changes
 instead: the diff against the last commit of the file Claude touched last, new files included. `n` goes
@@ -238,11 +244,11 @@ Claude's first reply.
 
 | Row | Meaning |
 |---|---|
-| `model   opus 5.5  plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
-| `context  62% ━━━  620k/1M` | context used against the model's window. It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
-| `cache   91%  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
-| `5h  34% ━━━  7d 12%` | on a Claude plan: the fullest usage window as a bar, the others as a note |
-| `cost    $4.12 est` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate |
+| `LIMITS  opus 5.5 · plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
+| `context  62% ━━━  620k/1M · +6% a turn` | context used against the model's window, and what a turn adds on average (compacts left out). It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
+| `5h  34% ━━━  resets in 2h10m` | on a Claude plan: each usage window with the time until it resets; on a gateway, its spend limit. Red from 90% |
+| `cost    $4.12 est · $0.34 a turn` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate, and the average of the latest turns |
+| `cache    91% reused  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
 
 A toast appears once when context reaches 80% or 90%, when a plan or spend window reaches 80% or
 95%, or when prompt caching is never reported after three turns. That last one usually means a

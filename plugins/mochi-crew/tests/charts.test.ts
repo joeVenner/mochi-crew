@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { mergeCells, percentColumns, pips, resultStrip, shareBar, sparkline } from '../hooks/charts'
-import type { HudCell, Share, TurnResult } from '../hooks/charts'
+import { RESULT_MARKS, mergeCells, newest, percentLine, pips, resultKind, resultStrip, sparkline } from '../hooks/charts'
+import type { HudCell, TurnResult } from '../hooks/charts'
 
 const textOf = (cells: readonly HudCell[]): string => cells.map(cell => cell.text).join('')
 const toneAt = (cells: readonly HudCell[], index: number): string | undefined =>
   cells.flatMap(cell => [...cell.text].map(() => cell.tone))[index]
-const shares = (...values: readonly number[]): readonly Share[] =>
-  values.map((value, index) => ({ value, glyph: String(index), tone: 'accent' }))
 const WIDTHS = [-3, 0, 1, 2, 5, 8, 40] as const
 const SERIES: readonly (readonly number[])[] = [[], [0], [0, 0, 0], [7], [1e15, 1], [101, 250, -5], Array.from({ length: 100 }, (_, i) => i)]
 
@@ -20,14 +18,12 @@ describe('mergeCells', () => {
 })
 
 describe('charts never exceed their width', () => {
-  test('sparkline, percentColumns and resultStrip over every series and width', async () => {
+  test('sparkline, percentLine and resultStrip over every series and width', async () => {
     for (const values of SERIES) {
       for (const width of WIDTHS) {
         const expected = Math.max(0, Math.min(width, values.length))
         expect(textOf(sparkline(values, width))).toHaveLength(expected)
-        const rows = percentColumns(values, width, 3, 80)
-        expect(rows).toHaveLength(3)
-        for (const row of rows) expect(textOf(row)).toHaveLength(expected)
+        expect(textOf(percentLine(values, width, 80))).toHaveLength(expected)
         const results: readonly TurnResult[] = values.map(value => ({ outcome: 'answer', hasShipped: value > 0 }))
         expect(textOf(resultStrip(results, width))).toHaveLength(expected)
       }
@@ -49,54 +45,29 @@ describe('sparkline', () => {
   })
 })
 
-describe('percentColumns', () => {
-  test('a fixed 0 to 100 scale, top row first, with a sliver for zero', async () => {
-    const rows = percentColumns([0, 50, 100], 10, 2, 80)
-    expect(rows.map(textOf)).toEqual(['  █', '▁██'])
-  })
-
-  test('over 100 and below 0 clamp; the alert tone starts at the threshold', async () => {
-    const rows = percentColumns([250, -5, 80, 79], 10, 2, 80)
-    const bottom = rows[1] ?? []
-    expect(textOf(rows[0] ?? [])[0]).toBe('█')
-    expect(textOf(bottom)[1]).toBe('▁')
-    expect([0, 2, 3].map(index => toneAt(bottom, index))).toEqual(['alert', 'alert', 'accent'])
+describe('newest', () => {
+  test('keeps the last values, none for no or negative width', async () => {
+    expect(newest([1, 2, 3], 2)).toEqual([2, 3])
+    expect(newest([1, 2], 9)).toEqual([1, 2])
+    expect(newest([1, 2], 0)).toEqual([])
+    expect(newest([1, 2], -3)).toEqual([])
+    expect(newest([], 4)).toEqual([])
   })
 })
 
-describe('shareBar', () => {
-  test('nothing for an empty or zero whole, or no room', async () => {
-    expect(shareBar([], 10)).toEqual([])
-    expect(shareBar(shares(0, 0), 10)).toEqual([])
-    expect(shareBar(shares(-4, 0), 10)).toEqual([])
-    expect(shareBar(shares(1, 2), 0)).toEqual([])
-    expect(shareBar(shares(1, 2), -1)).toEqual([])
+describe('percentLine', () => {
+  test('a fixed 0 to 100 scale, clamped, never the full cell', async () => {
+    expect(textOf(percentLine([0, 50, 100], 10, 80))).toBe('▁▄▇')
+    expect(textOf(percentLine([-5, 250], 10, 80))).toBe('▁▇')
+    expect(textOf(percentLine([50], 10, 80))).toBe('▄')
   })
 
-  test('a single part, huge or not, fills the bar; zero parts take nothing', async () => {
-    expect(textOf(shareBar(shares(3), 12))).toBe('0'.repeat(12))
-    expect(textOf(shareBar(shares(0, 1e15, 0), 12))).toBe('1'.repeat(12))
-  })
-
-  test('tiny parts keep a cell each, taken from the largest', async () => {
-    expect(textOf(shareBar(shares(1e9, 1, 1, 1), 8))).toBe('00000123')
-  })
-
-  test('the meter case, three parts from 8 to 40 cells, totals exactly the width', async () => {
-    for (const values of [[1, 1, 1], [910, 60, 30], [1e9, 1, 1], [1, 1e9, 1e9], [5, 0, 5]]) {
-      for (let width = 8; width <= 40; width += 1) expect(textOf(shareBar(shares(...values), width))).toHaveLength(width)
-    }
-  })
-
-  test('several parts whose minimum cells overrun still total exactly the width', async () => {
-    expect(textOf(shareBar(shares(10, 10, 1, 1, 1), 5))).toHaveLength(5)
-    expect(textOf(shareBar(shares(1, 1, 1, 1, 1, 1), 9))).toHaveLength(9)
-  })
-
-  test('a width smaller than the number of parts totals exactly the width', async () => {
-    expect(textOf(shareBar(shares(1, 1, 1), 2))).toHaveLength(2)
-    expect(textOf(shareBar(shares(1, 1, 1), 1))).toHaveLength(1)
-    expect(textOf(shareBar(shares(10, 10, 1, 1, 1), 4))).toHaveLength(4)
+  test('the alert tone starts at the threshold, and an unknown turn keeps its column as a dot', async () => {
+    const cells = percentLine([79, 80, undefined, 100], 10, 80)
+    expect(textOf(cells)[2]).toBe('·')
+    expect([0, 1, 2, 3].map(index => toneAt(cells, index))).toEqual(['accent', 'alert', 'track', 'alert'])
+    expect(percentLine([undefined, undefined], 10, 80)).toEqual([{ text: '··', tone: 'track' }])
+    expect(textOf(percentLine([undefined, 10, 100], 2, 80))).toHaveLength(2)
   })
 })
 
@@ -110,15 +81,22 @@ describe('pips', () => {
   })
 })
 
-describe('resultStrip', () => {
-  test('one shape per outcome, newest kept', async () => {
-    const results: readonly TurnResult[] = [
-      { outcome: 'answer', hasShipped: true },
-      { outcome: 'answer', hasShipped: false },
-      { outcome: 'aborted', hasShipped: true },
-      { outcome: 'refusal', hasShipped: false },
-      { outcome: 'error', hasShipped: false },
-    ]
+describe('results', () => {
+  const results: readonly TurnResult[] = [
+    { outcome: 'answer', hasShipped: true },
+    { outcome: 'answer', hasShipped: false },
+    { outcome: 'aborted', hasShipped: true },
+    { outcome: 'refusal', hasShipped: false },
+    { outcome: 'error', hasShipped: false },
+  ]
+
+  test('each outcome has its kind, and each kind its own shape', async () => {
+    expect(results.map(resultKind)).toEqual(['shipped', 'answer', 'stopped', 'failed', 'failed'])
+    const marks = Object.values(RESULT_MARKS).map(mark => mark.text)
+    expect(new Set(marks).size).toBe(marks.length)
+  })
+
+  test('one mark per turn, newest kept', async () => {
     expect(textOf(resultStrip(results, 10))).toBe('■□–××')
     expect(textOf(resultStrip(results, 2))).toBe('××')
     expect(resultStrip([], 10)).toEqual([])

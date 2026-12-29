@@ -140,6 +140,10 @@ describe('formatting', () => {
     expect(formatSpan(65 * 60_000)).toBe('1h5m')
     expect(formatSpan(3 * 3_600_000)).toBe('3h')
     expect(formatSpan(-1)).toBe('0s')
+    expect(formatSpan(24 * 3_600_000 - 60_000)).toBe('23h59m')
+    expect(formatSpan(24 * 3_600_000)).toBe('1d')
+    expect(formatSpan(75 * 3_600_000 + 59 * 60_000)).toBe('3d3h')
+    expect(formatSpan(48 * 3_600_000 + 30 * 60_000)).toBe('2d')
   })
 
   test('dollars', async () => {

@@ -38,7 +38,7 @@ const engine = (on: On, { kind = 'api-key', env = {}, model = () => 'claude-opus
 
 const start = async ($: $) => $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
 
-const measureEvent = (over: { tokens?: number; percent?: number; limits?: { kind: string; percentUsed: number }[]; usd?: number } = {}) => ({
+const measureEvent = (over: { tokens?: number; percent?: number; limits?: { kind: string; percentUsed: number; resetsAt?: string }[]; usd?: number } = {}) => ({
   context: { tokens: over.tokens ?? 620_000, window: 1_000_000, percent: over.percent ?? 62 },
   rateLimits: over.limits ?? [],
   cost: over.usd === undefined ? undefined : { usd: over.usd },
@@ -137,6 +137,59 @@ describe('session meter in the pane', () => {
     await ui.unmount()
   })
 
+  test('a measurement arriving after a turn ends updates that turn in the chart', async ($, on) => {
+    mock.clock(on)
+    engine(on)
+    await start($)
+    await $.session.measure(measureEvent({ percent: 40 }))
+    await $.turn.complete(turnEvent(10, 10, 10))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
+    await ui.press({ key: 'tab-stats' })
+    // The turn is charted just after its hook returns; each command run lets it settle.
+    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: 'LAST TURN' })) === undefined; attempt += 1) {
+      await $.command.run(mascot('meter'))
+    }
+    await shows(ui, 'peak 40%')
+    await $.session.measure(measureEvent({ percent: 57 }))
+    await shows(ui, 'peak 57%')
+    await lacks(ui, 'peak 40%')
+    // Only the first one is the turn's own: a model switch re-measures the same context.
+    await $.session.measure(measureEvent({ percent: 90 }))
+    await shows(ui, 'peak 57%')
+    await ui.unmount()
+  })
+
+  test('a turn with a prompt queued behind it still gets its own measurement', async ($, on) => {
+    mock.clock(on)
+    engine(on)
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+    await start($)
+    await $.session.measure(measureEvent({ percent: 40 }))
+    await $.turn.complete(turnEvent(10, 10, 10))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
+    await ui.press({ key: 'tab-stats' })
+    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: 'peak 40%' })) === undefined; attempt += 1) await $.command.run(mascot('meter'))
+    await $.turn.start({ turnId: 'queued', text: 'next' } as never)
+    await $.session.measure(measureEvent({ percent: 57 }))
+    await shows(ui, 'peak 57%')
+    await ui.unmount()
+  })
+
+  test('a plan window says when it resets, and nothing for a time it cannot read', async ($, on) => {
+    mock.clock(on)
+    engine(on, { kind: 'bearer' })
+    await start($)
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
+    await ui.press({ key: 'tab-stats' })
+    const window = (resetsAt: string) => measureEvent({ limits: [{ kind: 'five_hour', percentUsed: 34, resetsAt }] })
+    await $.session.measure(window(new Date(3 * 3_600_000).toISOString()))
+    await shows(ui, 'resets in 3h')
+    await $.session.measure(window('soon'))
+    await shows(ui, '5h      ')
+    await lacks(ui, 'resets in')
+    await ui.unmount()
+  })
+
   test('subagent turns stay out of the cache rate', async ($, on) => {
     mock.clock(on)
     engine(on)
@@ -231,6 +284,22 @@ describe('session meter in the pane', () => {
     await $.session.measure(measureEvent({ tokens: 810_000, percent: 81 }))
     await $.session.measure(measureEvent({ tokens: 830_000, percent: 83 }))
     expect(toasts.filter(text => text.startsWith('Context')).length).toBe(1)
+  })
+
+  test('a /clear empties the turn charts', async ($, on) => {
+    mock.clock(on)
+    engine(on)
+    await start($)
+    await $.session.measure(measureEvent())
+    await $.turn.complete(turnEvent(10, 10, 10))
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
+    await ui.press({ key: 'tab-stats' })
+    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: 'LAST TURN' })) === undefined; attempt += 1) await $.command.run(mascot('meter'))
+    await shows(ui, 'LAST TURN')
+    await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } })
+    await lacks(ui, 'LAST TURN')
+    await lacks(ui, 'SESSION')
+    await ui.unmount()
   })
 
   test('a /clear empties the meter', async ($, on) => {

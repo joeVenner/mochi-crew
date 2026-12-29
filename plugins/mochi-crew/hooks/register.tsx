@@ -15,7 +15,7 @@ import { FRESH_CARE, activeReaction, applyCare, careAt, feelingOf, parseCare } f
 import { XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinished, pruneWorkers, rejoinWorker, workerCallEnded, workerCallStarted, workerEdited, workerFinished } from './crew'
 import { EMPTY_STATS, applyEdit, levelOf, parseStats } from './game'
 import type { HudTone } from './charts'
-import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
+import { addSample, editsOfTurn, figuresOf, sampleOf, settleFigures } from './history'
 import { gutter, hudRule, hudWidthFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
@@ -30,7 +30,7 @@ import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
 import { MIN_TREE_ROWS, anchorOf, expandedDirs, focusIn, isAbsolutePath, isInside, isMissingListing, isMissingWorktreeListing, isWindowsRoot, isWorktreeOpen, diskSpelling, linkedWorktrees, openFolders, parseWorktreeList, placeFile, placeLabel, shownWorktrees, reachableFolders, reopenFor, reopenWorktreeFor, sessionTreeRows, spellingsOf, toggleFolder, toggleWorktreeFolder, parseGitStatus, parseNumstat, relativeTo, rowParts, safeText, toEntries, touch, touchedIn, treeLine, windowRows, withoutMounts } from './fileTree'
 import type { JournalEvent } from './journal'
-import { EMPTY_JOURNAL, journalLine, journalReport, record } from './journal'
+import { EMPTY_JOURNAL, journalLine, journalReport, record, totalsSince } from './journal'
 import { XP_PER_MISSION, missionCount, missionLine, missionReport, newlyCompleted } from './missions'
 import type { Mission } from './missions'
 import { safeDetail } from './redact'
@@ -139,8 +139,8 @@ const hudTab = atom({ plugin: 'mochi-crew', key: 'hudTab' } as const, DEFAULT_TA
 const sceneSetting = atom({ plugin: 'mochi-crew', key: 'sceneSetting' } as const, DEFAULT_SCENE)
 const NO_HISTORY: readonly TurnSample[] = []
 const history = atom({ plugin: 'mochi-crew', key: 'history' } as const, NO_HISTORY)
-const NO_TRAIL: readonly number[] = []
-const contextTrail = atom({ plugin: 'mochi-crew', key: 'contextTrail' } as const, NO_TRAIL)
+/** The journal when this conversation began: a `/clear` keeps the journal but starts the Stats totals over. */
+const journalAtStart = atom({ plugin: 'mochi-crew', key: 'journalAtStart' } as const, EMPTY_JOURNAL)
 const NO_FOCUS: TreeFocus | null = null
 const treeFocus = atom({ plugin: 'mochi-crew', key: 'treeFocus' } as const, NO_FOCUS)
 const NOTHING_TOUCHED: readonly TouchedFile[] = []
@@ -856,7 +856,11 @@ const endTurn = async ($: EngineInterface, turnId: string, outcome: TurnOutcome,
   // The turn is handed back: no file is in hand any more, the tree points at the last one.
   if (!isDuplicate) await update($, treeFocus, (): TreeFocus | null => NO_FOCUS)
   if (!isDuplicate) await note($, { kind: 'turn', durationMs })
-  if (!isDuplicate) await update($, history, current => addSample(current, sampleOf(outcome, durationMs, edits)))
+  if (!isDuplicate) {
+    const figures = figuresOf(await read($, meterMeasure))
+    await update($, history, current => addSample(current, sampleOf(turnId, outcome, durationMs, edits, figures)))
+    unmeasuredTurnId = turnId
+  }
   if (bonus > 0) {
     await note($, { kind: 'shipped' })
     await saveStats($, score => ({ ...score, xp: score.xp + bonus }))
@@ -978,6 +982,8 @@ let ttlEnv: TtlEnv = {}
 // The last credential kind read, kept when a later read fails.
 let authKind: 'bearer' | 'api-key' | null = null
 // Alert checks run one at a time, so a slower event cannot write back a stale raised list.
+/** The turn that ended last while its own measurement is still to come. */
+let unmeasuredTurnId: string | null = null
 let alertQueue: Promise<void> = Promise.resolve()
 
 /** The provider-selecting variables; `$.env.get` takes literals so `plugin validate` can list them. */
@@ -1011,7 +1017,8 @@ const toMeasure = (e: SessionMeasureInput): Measure => {
     window: finite(e.context.window) ?? 0,
     limits: e.rateLimits.flatMap(window => {
       const percentUsed = finite(window.percentUsed)
-      return percentUsed === undefined ? [] : [{ kind: window.kind, percentUsed }]
+      const resetsAt = finite(window.resetsAt === undefined ? undefined : Date.parse(window.resetsAt))
+      return percentUsed === undefined ? [] : [{ kind: window.kind, percentUsed, ...(resetsAt === undefined ? {} : { resetsAt }) }]
     }),
     costUsd: finite(e.cost?.usd),
     ...(cacheExpiresAt === undefined ? {} : { cacheExpiresAt }),
@@ -1042,7 +1049,10 @@ const resetConversation = async ($: EngineInterface): Promise<void> => {
   await update($, tutorSession, (): TutorSession => FRESH_TUTOR_SESSION)
   await update($, meterAlerts, (): readonly string[] => NO_ALERTS)
   await update($, meterMeasure, (): Measure | null => NO_MEASURE)
-  await update($, contextTrail, (): readonly number[] => NO_TRAIL)
+  await update($, history, (): readonly TurnSample[] => NO_HISTORY)
+  unmeasuredTurnId = null
+  const journalNow = await read($, journal)
+  await update($, journalAtStart, (): Journal => journalNow)
   await clearNet($)
   await clearScratch($)
 }
@@ -2853,7 +2863,10 @@ export const register: Register = (on, options) => {
   on('session.measure', async ($, e, next) => {
     const measured = toMeasure(e)
     await update($, meterMeasure, (): Measure | null => measured)
-    await update($, contextTrail, trail => addContextPoint(trail, measured.percent))
+    // The first measurement after a turn is that turn's, even with a queued prompt already running.
+    const measuredTurnId = unmeasuredTurnId
+    unmeasuredTurnId = null
+    if (measuredTurnId !== null) await update($, history, samples => settleFigures(samples, measuredTurnId, figuresOf(measured)))
     await refreshProvider($, e.rateLimits.map(window => window.kind))
     await refreshModel($)
     await raiseAlerts($)
@@ -3204,7 +3217,7 @@ export const register: Register = (on, options) => {
 
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
     const readStatsView = async () =>
-      ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history), totals: await read($, journal) })
+      ({ meter: await readMeterView($, isWorking), history: await read($, history), totals: totalsSince(await read($, journal), await read($, journalAtStart)), now })
     const readMochiView = async () => {
       const wellbeing = careAt(await read($, care), now)
       return {

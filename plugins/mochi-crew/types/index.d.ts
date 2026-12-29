@@ -122,8 +122,23 @@ export type NetView = {
 /** How the pane shows the scene: sized to the pane, always small, or hidden. */
 export type SceneSetting = 'auto' | 'small' | 'off'
 
+/** The session's figures once a turn was over; each absent when the engine did not say. */
+export type TurnFigures = {
+  /** Context fill, 0 to 100. */
+  readonly contextPercent?: number
+  /** The context window that fill is a share of, in tokens: a model switch can change it. */
+  readonly contextWindow?: number
+  /** What the session had cost by then, in US dollars. */
+  readonly costUsd?: number
+}
+
 /** One finished main-loop turn, as the Stats tab charts it. */
-export type TurnSample = { readonly outcome: TurnOutcome; readonly durationMs: number; readonly edits: number }
+export type TurnSample = TurnFigures & {
+  readonly turnId: string
+  readonly outcome: TurnOutcome
+  readonly durationMs: number
+  readonly edits: number
+}
 
 /** Mochi's outfits; hooks/outfits.ts must define a pixel overlay for each. */
 export type OutfitName = 'classic' | 'wizard' | 'pirate' | 'party' | 'shades' | 'crown'
@@ -167,6 +182,8 @@ export type LimitWindow = {
   readonly kind: string
   /** 0 to 100, past 100 on an exceeded spend limit. */
   readonly percentUsed: number
+  /** Clock ms when the window resets; absent when the engine does not say. */
+  readonly resetsAt?: number
 }
 
 /** The latest session measurement the meter draws from. */
@@ -470,8 +487,8 @@ declare module 'claude-code' {
       scratchRevision: number
       /** Stats tab: this session's finished turns, oldest first. */
       history: readonly TurnSample[]
-      /** Stats tab: the context fill (percent) at each change, oldest first. */
-      contextTrail: readonly number[]
+      /** The journal when this conversation began, so the Stats totals start over on a /clear. */
+      journalAtStart: Journal
       /** Session meter: the latest measurement, null before one. */
       meterMeasure: Measure | null
       /** Session meter: main-conversation prompt-cache totals. */
