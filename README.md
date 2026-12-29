@@ -70,7 +70,7 @@ Everything Mochi does comes from a real event in your session. Nothing is random
 | A magnifier or an antenna | `Read`, or `WebSearch` / `WebFetch` and MCP tools (`calling Figma · get screenshot`) |
 | A thought cloud (Mochi never naps mid-turn) | Claude is working on your prompt |
 | A wave and a "!" bubble, and `Your turn · took 42s` | Claude hands the turn back |
-| A purple bug scuttles in; it is squashed once that command is run again and passes | a `Bash` command that does something fails (not a search or a listing) |
+| A purple bug scuttles in; it is squashed once that command is run again and passes | a `Bash` command that does something fails (not a search, a listing, a one-off script or a command a hook blocked); it leaves after ten minutes if nobody runs it again |
 | A kitten walks in wearing its role costume and shows what it is doing | Claude starts a subagent |
 | The real sky out the window: dawn, day, dusk, night | always, by your local time |
 

@@ -21,6 +21,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Stats charts wait for five points instead of drawing a stub, and the input bar is as slim as the
   others, so it no longer runs into its legend.
 
+### Fixed
+
+- Mochi no longer says `fighting a bug` for a command a hook blocked, or for a one-off script nobody
+  will run again. A bug left alone for ten minutes now goes away even while a turn runs.
+
 ## [1.12.0] - 2026-12-26
 
 ### Added

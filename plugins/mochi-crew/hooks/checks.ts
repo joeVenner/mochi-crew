@@ -159,8 +159,11 @@ const decisiveParts = (command: string): readonly DecisivePart[] => {
   return placed.filter(({ part }, index) => index > lastBreak && separators[index] !== '|' && !isQuestion(part))
 }
 
+/** The name of a check that is a whole loop, condition or heredoc. */
+const SCRIPT = 'script'
+
 const checksIn = (command: string, parts: readonly DecisivePart[]): readonly string[] => {
-  if (COMPOUND.test(command)) return [exactly('script', command.trim())]
+  if (COMPOUND.test(command)) return [exactly(SCRIPT, command.trim())]
   return [...new Set(parts.flatMap(({ part, folder }) => {
     const check = checkOf(part)
     return check === undefined ? [] : [folder === undefined ? check : `${check}\t${folder}`]
@@ -185,6 +188,12 @@ const covers = (ran: string, failed: string): boolean => {
 /** Everything a failed shell line may have failed at, each once; a search that found nothing is no failure. */
 export const checksOf = (command: string): readonly string[] =>
   checksIn(command, decisiveParts(command).filter(({ part }) => !isLookOnly(part)))
+
+/**
+ * Whether a failure is worth following. A script written into the command is hardly ever run again
+ * word for word, so nothing could show it fixed and its bug would only linger.
+ */
+export const isWorthTracking = (checks: readonly string[]): boolean => checks.some(check => partsOfCheck(check).name !== SCRIPT)
 
 /** Whether two failures are at the same thing, one perhaps on fewer targets. */
 export const isSameFailure = (some: readonly string[], others: readonly string[]): boolean =>

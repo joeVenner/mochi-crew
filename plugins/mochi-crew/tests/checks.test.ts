@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { checksOf, isLookOnly, provesFixed } from '../hooks/checks'
+import { checksOf, isLookOnly, isWorthTracking, provesFixed } from '../hooks/checks'
 
 const verdicts = (commands: readonly string[]): Readonly<Record<string, boolean>> =>
   Object.fromEntries(commands.map(command => [command, isLookOnly(command)]))
@@ -121,5 +121,14 @@ describe('what a failed line leaves to prove', () => {
   test('the text of an unknown command is not kept', async () => {
     expect(checksOf('curl -H "Authorization: Bearer sk-test-123456789" http://a.test').join()).not.toContain('sk-test')
     expect(checksOf('make API_TOKEN=sk-test-123456789 deploy').join()).toMatch(/^make deploy~\w+$/)
+  })
+})
+
+describe('which failures are followed', () => {
+  test('a script written into the command is not; a command that can be run again is', async () => {
+    for (const oneOff of ['cat > a.ts <<EOF\nx\nEOF\nnode a.ts', 'for f in *; do node $f; done', 'if true; then node a.ts; fi', 'echo hi']) {
+      expect(isWorthTracking(checksOf(oneOff))).toBe(false)
+    }
+    for (const again of ['npm test', 'cd app && npx tsc -p .', 'python3 once.py']) expect(isWorthTracking(checksOf(again))).toBe(true)
   })
 })
