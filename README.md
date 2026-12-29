@@ -102,13 +102,13 @@ is running right now (`run npm test`, `look notes.md`, `edit app.ts`), or `think
 
 ## The HUD
 
-A quiet instrument panel under the room, split into four tabs so it stays short. Press the number,
+A quiet instrument panel under the room, split into five tabs so it stays short. Press the number,
 or click the tab; Mochi remembers the last one. The top line always says what is happening, or
 whose turn it is.
 
 ```
 ▍ Your turn · took 42s  “Tests pass.”
-1: now  2: stats  3: files  4: mochi
+1: now  2: stats  3: files  4: mochi  5: net
 ──────────────────────────────────────
 ```
 
@@ -171,6 +171,21 @@ to the next changed file, `j` and `k` page down and up, `o` opens the file in yo
 back to the tree. It follows along as Claude edits.
 
 **`4` mochi**: level, mood, energy, streak, badges and goals, and the buttons to look after Mochi.
+
+**`5` net**: the calls Claude makes, oldest first, much like the Network tab in Chrome.
+
+```
+net     all 42 · 1 running · 2 failed
+  200  POST   local :8100     /v1/call             2.1k  340ms  ━━
+  404  GET    local :3001     /api/users           120B   12ms    ━
+› ok   model  opus 5.6        184k in, 1.2k out    3.4k   8.4s    ━━━━━━━━
+```
+
+It lists model requests, and what curl, wget, httpie and `gh` in Bash, WebFetch, WebSearch and MCP
+tools call. Open one for its headers, bodies and times. Mochi reads the command and its output, so
+it only knows what they say: `–` means the command never showed a status, `<` that the time is the
+whole command's, and `×5` that a loop made five calls. A status is never guessed. For a model
+request, Claude Code shares no HTTP status, headers or system prompt.
 
 In a short pane the scene shrinks, then steps aside, and each tab drops its least important rows
 first, so the controls never scroll away. Press `v` to choose: sized to the pane, always small, or
@@ -483,10 +498,14 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 
 | Key | Where | Action |
 |---|---|---|
-| `1` `2` `3` `4` | everywhere | the now, stats, files and mochi tabs |
+| `1` `2` `3` `4` `5` | everywhere | the now, stats, files, mochi and net tabs |
 | `q` | everywhere | open the Mochi Tutor tab (it never starts a round by itself) |
 | `v` | everywhere (terminal) | scene sized to the pane, always small, or hidden |
 | `t` | files | file tree on or off |
+| `f` | net | step through all calls, local, external, model and mcp |
+| `j` `k` | net | move down or up the list, or turn a page of the open call |
+| `o` | net | open the picked call, or go back to the list |
+| `m` | net | show secrets as they are, or mask them again |
 | `p` | mochi | pet (hearts float up) |
 | `f` | mochi | feed (a fish, caught mid-air) |
 | `d` | mochi | dance |
@@ -529,7 +548,7 @@ Commands:
 /mascot missions               this session's goals and progress
 /mascot achievements           badges earned and how to earn the rest
 /mascot meter                  the session meter in full, with notes for your provider
-/mascot tab <name>             open a tab: now, stats, files or mochi
+/mascot tab <name>             open a tab: now, stats, files, mochi or net
 /mascot scene [auto|small|off] size the scene to the pane, keep it small, or hide it
 /mascot files [on|off]         show or hide the file tree (on by default)
 /mascot tutor                  open the Mochi Tutor tab
@@ -617,6 +636,14 @@ Commands:
   after an edit while it is open; no model sees it. Files with secret-looking names, lockfiles and
   build output are left out and counted, and secrets in the code are masked by the same patterns the
   tutor uses. It covers the project's own checkout, not linked worktrees.
+- **The Net tab only watches, and keeps what it sees in memory.** It reads the commands, tool calls and
+  model requests Claude Code already makes, sends nothing and changes none of them. It holds the last
+  500 calls, up to 64 KB of each body, until the conversation ends; none of it is saved to disk or
+  shared with other plugins. Opening a model request reads its messages from the session. When curl
+  saves a response with `-o`, Mochi reads that file, unless its name looks secret. Secrets are masked
+  until you press `m`, and that choice is remembered: the logins, secret headers and secret-named
+  variables of a call wherever they show, and what else looks like a secret. Patterns can miss one
+  that looks like ordinary text.
 - **Local commands, no shell.** The file tree lists folders on the way to edited files and runs
   `git rev-parse`, `git status`, `git diff --numstat`, `git branch` and `git worktree list` in the
   project (and `git status` and `git diff` in its worktrees), and a tutor round runs `git rev-parse`,
@@ -691,6 +718,7 @@ state and the pane.
 | `hudTabs.ts` · `hudSettings.ts` · `hud.ts` · `charts.ts` · `history.ts` | the HUD's tabs and how the pane is split, saved choices, layout helpers, charts and the turns they draw |
 | `mascot.ts` · `redact.ts` | labels, secret masking |
 | `diffView.ts` | the Files tab's diff: paging and heading |
+| `net.ts` · `netShell.ts` · `netParse.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |
 | `badge.ts` · `badgePalette.ts` · `badgeTitle.ts` · `badgeTty.ts` · `badgeTerminal.ts` · `badgeRecords.ts` · `badgeCommand.ts` | session badge: lifecycle, colors, titles, finding the tab, Terminal.app, saved records, `/mascot badge` |
