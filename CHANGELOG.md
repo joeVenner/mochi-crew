@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-29
+
 ### Added
 
 - A net tab (`5`): the calls Claude makes, like the Network tab in Chrome. It lists model requests and
