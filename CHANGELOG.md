@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+
+- The stats tab says when each plan window resets, what a turn adds to the context and, on per-token
+  billing, what a turn costs on average.
+- Stats show the session's commands, failures and passing test runs.
+
+### Changed
+
+- A clearer stats tab, in three groups: limits, the latest turns and the session. Every chart has one
+  column per turn, so they line up, with the largest value beside it and a legend for the results.
+- Each plan window has a bar of its own. The cache takes one line; its token counts stay in
+  `/mascot meter`.
+
 ## [1.14.1] - 2026-12-29
 
 ### Fixed

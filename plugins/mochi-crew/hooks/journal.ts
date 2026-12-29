@@ -21,6 +21,18 @@ export const EMPTY_JOURNAL: Journal = {
   files: [],
 }
 
+/** The counts the Stats tab sums up. */
+export type SessionTotals = Pick<Journal, 'turns' | 'workingMs' | 'commands' | 'failedCommands' | 'greenRuns'>
+
+/** What the journal gained since `start`: a `/clear` begins a new conversation but not a new journal. */
+export const totalsSince = (journal: Journal, start: Journal): SessionTotals => ({
+  turns: journal.turns - start.turns,
+  workingMs: journal.workingMs - start.workingMs,
+  commands: journal.commands - start.commands,
+  failedCommands: journal.failedCommands - start.failedCommands,
+  greenRuns: journal.greenRuns - start.greenRuns,
+})
+
 /** Something that happened this session, as the journal records it. */
 export type JournalEvent =
   | { kind: 'turn'; durationMs: number }

@@ -1,6 +1,6 @@
-import type { CacheTotals, LimitWindow, Measure, Provider } from '../types'
+import type { CacheTotals, Measure, Provider } from '../types'
 import { BAR_GLYPH, barCells, column, gutter } from './hud'
-import { formatSpan, formatTokens, formatUsd, hitRatio, isCacheUnreported, isMetered, shortModel, windowLabel } from './meter'
+import { formatSpan, formatTokens, formatUsd, hitRatio, isCacheUnreported, isMetered, shortModel } from './meter'
 
 /**
  * How a piece of a meter row is drawn, matching the HUD's rules: dim labels, one accent for
@@ -35,7 +35,7 @@ export const LIMIT_ALERT_PERCENT = 90
 /** Idle time below this is not worth showing. */
 export const IDLE_SHOWN_FROM_MS = 60_000
 
-/** Short provider tags for the model row: who serves the session, in the HUD's lowercase voice. */
+/** Short provider tags beside the model: who serves the session, in the HUD's lowercase voice. */
 const PROVIDER_TAGS: Readonly<Record<Provider, string>> = {
   subscription: 'plan',
   'api-key': 'api key',
@@ -56,16 +56,11 @@ const bar = (percent: number, width: number, tone: Tone): readonly Cell[] => {
   return cells
 }
 
-const modelRow = (view: MeterView): MeterRow => {
-  const tag = PROVIDER_TAGS[view.provider]
-  return {
-    key: 'meter-model',
-    cells: [
-      { text: gutter('model'), tone: 'label' },
-      { text: view.modelId === null ? '–' : shortModel(view.modelId), tone: 'strong' },
-      ...(tag === '' ? [] : [{ text: `  ${tag}`, tone: 'dim' as const }]),
-    ],
-  }
+/** The model and who serves it, `opus 5.5 · plan`; null before the first measurement. */
+export const modelNote = (view: MeterView): string | null => {
+  if (view.measure === null) return null
+  const name = view.modelId === null ? '' : shortModel(view.modelId)
+  return [name, PROVIDER_TAGS[view.provider]].filter(part => part !== '').join(' · ')
 }
 
 const contextRow = (measure: Measure, barWidth: number): MeterRow => {
@@ -99,29 +94,12 @@ const cacheRow = (view: MeterView): MeterRow => {
       ]
   return {
     key: 'meter-cache',
-    cells: [label, { text: column(ratio === null ? '–' : `${Math.round(ratio * 100)}%`, 3), tone: 'strong' }, ...idle],
-  }
-}
-
-/**
- * The plan row: the fullest window as a bar under its own label (`5h`), the others as a
- * note, plus the estimate on a metered gateway. One row however many windows there are.
- */
-const limitsRow = (limits: readonly LimitWindow[], costNote: string, barWidth: number): MeterRow | null => {
-  const fullest = [...limits].sort((a, b) => b.percentUsed - a.percentUsed)[0]
-  if (fullest === undefined) return null
-  const tone: Tone = fullest.percentUsed >= LIMIT_ALERT_PERCENT ? 'alert' : 'accent'
-  const others = limits
-    .filter(window => window !== fullest)
-    .map(window => `${windowLabel(window.kind)} ${Math.round(window.percentUsed)}%`)
-  const note = [...others, ...(costNote === '' ? [] : [costNote])].join(' · ')
-  return {
-    key: 'meter-limits',
+    // Four cells, so its percent stands under the context's.
     cells: [
-      { text: gutter(windowLabel(fullest.kind)), tone: 'label' },
-      { text: `${column(String(Math.round(fullest.percentUsed)), 3)}% `, tone: tone === 'alert' ? 'alert' : 'strong' },
-      ...bar(fullest.percentUsed, barWidth, tone),
-      ...(note === '' ? [] : [{ text: `  ${note}`, tone: 'dim' as const }]),
+      label,
+      { text: ratio === null ? column('–', 3) : column(`${Math.round(ratio * 100)}%`, 4), tone: 'strong' },
+      ...(ratio === null ? [] : [{ text: ' reused', tone: 'dim' as const }]),
+      ...idle,
     ],
   }
 }
@@ -131,16 +109,9 @@ export const costNoteFor = (view: MeterView): string =>
   isMetered(view.provider) && view.measure?.costUsd !== undefined ? `${formatUsd(view.measure.costUsd)} est` : ''
 
 /**
- * The meter's HUD rows: model, context, cache, then plan windows or the cost estimate.
+ * The meter's shared rows, context then cache; the tabs add plan windows and cost their own way.
  * Nothing before the first measurement, so the HUD does not grow empty rows. Every row is
  * one line; the renderer truncates rather than wraps, so the row count stays exact.
  */
-export const meterRows = (view: MeterView, barWidth: number): readonly MeterRow[] => {
-  if (view.measure === null) return []
-  const costNote = costNoteFor(view)
-  const limits = limitsRow(view.measure.limits, costNote, barWidth)
-  const cost: MeterRow | null = limits === null && costNote !== ''
-    ? { key: 'meter-cost', cells: [{ text: gutter('cost'), tone: 'label' }, { text: formatUsd(view.measure.costUsd ?? 0), tone: 'strong' }, { text: ' est', tone: 'dim' }] }
-    : null
-  return [modelRow(view), contextRow(view.measure, barWidth), cacheRow(view), ...(limits === null ? [] : [limits]), ...(cost === null ? [] : [cost])]
-}
+export const meterRows = (view: MeterView, barWidth: number): readonly MeterRow[] =>
+  view.measure === null ? [] : [contextRow(view.measure, barWidth), cacheRow(view)]

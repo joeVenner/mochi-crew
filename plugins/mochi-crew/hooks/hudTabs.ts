@@ -1,15 +1,17 @@
 import type { Bug, CrewStats, SceneSetting, TouchedFile, TreeFocus, TurnSample, Worker } from '../types'
 import { ACHIEVEMENTS } from './achievements'
-import type { HudCell } from './charts'
-import { percentColumns, pips, resultStrip, shareBar, sparkline } from './charts'
+import type { HudCell, ResultKind } from './charts'
+import { RESULT_MARKS, newest, percentLine, pips, resultKind, resultStrip, sparkline } from './charts'
 import { MAX_VISIBLE_WORKERS } from './crew'
 import { levelOf } from './game'
 import { BAR_GLYPH, GUTTER, barCells, barWidthFor, column, comboBadge, crewSummary, gutter, vitalNote } from './hud'
 import { safeText } from './fileTree'
 import { fileName, workerNote } from './mascot'
-import { hitRatio, isCacheUnreported, windowLabel } from './meter'
+import { contextPerTurn, costPerTurn } from './history'
+import type { SessionTotals } from './journal'
+import { formatSpan, formatUsd, isCacheUnreported, windowLabel } from './meter'
 import type { MeterView } from './meterRows'
-import { CONTEXT_ALERT_PERCENT, LIMIT_ALERT_PERCENT, costNoteFor, meterRows } from './meterRows'
+import { CONTEXT_ALERT_PERCENT, LIMIT_ALERT_PERCENT, costNoteFor, meterRows, modelNote } from './meterRows'
 import { MISSIONS } from './missions'
 import { ROLE_INFO, roleFor } from './roles'
 import { SCENE_ROWS } from './sprite'
@@ -109,8 +111,8 @@ const gauge = (name: string, value: number, fraction: number, width: number, not
 }
 
 /** A meter row by its key, ranked for this tab; none while the meter has nothing to say. */
-const meterRow = (view: MeterView, columns: number, key: string, rank: number): readonly HudRow[] =>
-  meterRows(view, gaugeWidth(columns)).filter(row => row.key === key).map(row => ({ ...row, rank }))
+const meterRow = (view: MeterView, columns: number, key: string, rank: number, barWidth = gaugeWidth(columns)): readonly HudRow[] =>
+  meterRows(view, barWidth).filter(row => row.key === key).map(row => ({ ...row, rank }))
 
 /** Everything the Now tab draws from. */
 export type NowView = {
@@ -161,106 +163,160 @@ export const nowRows = (view: NowView, columns: number, budget: number): readonl
   return fitRows(full.length <= budget ? full : coreRows(view, columns, foldedCrew(view.crew)), budget)
 }
 
-export type SessionTotals = { readonly turns: number; readonly edits: number; readonly shipped: number; readonly workingMs: number }
+/** Every plan window as a gauge of its own, all lined up under the context's. */
+const limitRows = ({ measure }: MeterView, barWidth: number): readonly HudRow[] =>
+  (measure?.limits ?? []).map(({ kind, percentUsed }) => {
+    const isHigh = percentUsed >= LIMIT_ALERT_PERCENT
+    const { filled, empty } = barCells(percentUsed / 100, barWidth)
+    return {
+      key: `limit-${kind}`,
+      rank: 6,
+      cells: [
+        label(windowLabel(kind)),
+        { text: `${column(String(Math.round(percentUsed)), 3)}% `, tone: isHigh ? 'alert' : 'strong' },
+        ...(filled > 0 ? [{ text: BAR_GLYPH.repeat(filled), tone: isHigh ? 'alert' as const : 'accent' as const }] : []),
+        ...(empty > 0 ? [{ text: BAR_GLYPH.repeat(empty), tone: 'track' as const }] : []),
+      ],
+    }
+  })
 
 /** Everything the Stats tab draws from. */
 export type StatsView = {
   readonly meter: MeterView
-  /** Context fill after each change, oldest first. */
-  readonly contextTrail: readonly number[]
+  /** The latest finished turns, oldest first. */
   readonly history: readonly TurnSample[]
-  /** Whole-session figures: the history keeps only the latest turns. */
+  /** Figures since the conversation began: the history keeps only the latest turns. */
   readonly totals: SessionTotals
+  /** Clock ms, for the time left in each plan window. */
+  readonly now: number
 }
 
-const CONTEXT_CHART_ROWS = 3
 /** A chart of fewer points than this reads as a glitch, not a trend. */
 const MIN_CHART_POINTS = 5
-/** Room kept right of a chart for its note. */
-const CHART_NOTE = 12
+/** Room right of a chart for its longest usual note: `  avg 2m 15s · max 6m 40s`. */
+const CHART_NOTE = 25
+/** Room right of a stats gauge for its longest usual note: `  124k/200k · +6% a turn`. */
+const GAUGE_NOTE = 25
+const MIN_CHART_WIDTH = 8
+const SEPARATOR = ' · '
 
-const chartWidth = (columns: number): number => Math.max(8, Math.min(40, columns - 2 - GUTTER - CHART_NOTE))
+const chartWidth = (columns: number): number => Math.max(MIN_CHART_WIDTH, columns - 2 - GUTTER - CHART_NOTE)
+const statsGaugeWidth = (columns: number): number => Math.min(gaugeWidth(columns), Math.max(MIN_CHART_WIDTH, columns - 2 - GUTTER - 5 - GAUGE_NOTE))
 
-const contextChart = (trail: readonly number[], width: number): readonly HudRow[] =>
-  trail.length < MIN_CHART_POINTS ? [] : percentColumns(trail, width, CONTEXT_CHART_ROWS, CONTEXT_ALERT_PERCENT).map((cells, index) => ({
-    key: `context-chart-${index}`,
-    rank: 3,
-    cells: [label(index === 0 ? 'trend' : ''), ...cells, ...(index === 0 ? [{ text: '  of 100%', tone: 'dim' as const }] : [])],
+const lengthOf = (cells: readonly HudCell[]): number => cells.reduce((sum, cell) => sum + cell.text.length, 0)
+
+/** `cells` with the notes that still fit in the pane behind them, first ones first: a note shows whole or not at all. */
+const withNotes = (cells: readonly HudCell[], notes: readonly string[], columns: number, lead = '  '): readonly HudCell[] => {
+  const room = columns - 2 - lengthOf(cells)
+  const text = notes.reduce((line, note) => {
+    const longer = `${line}${line === '' ? lead : SEPARATOR}${note}`
+    return longer.length <= room ? longer : line
+  }, '')
+  return text === '' ? cells : [...cells, { text, tone: 'dim' }]
+}
+
+/** How close the session is to each of its limits, with what that means for the next turns. */
+const figureRows = ({ meter, history, now }: StatsView, columns: number): readonly HudRow[] => {
+  const width = statsGaugeWidth(columns)
+  const growth = Math.round(contextPerTurn(history) ?? 0)
+  const context = meterRow(meter, columns, 'meter-context', 10, width)
+    .map(row => ({ ...row, cells: withNotes(row.cells, growth > 0 ? [`+${growth}% a turn`] : [], columns, SEPARATOR) }))
+  const windows = meter.measure?.limits ?? []
+  const limits = limitRows(meter, width).map((row, index) => {
+    const { percentUsed = 0, resetsAt } = windows[index] ?? {}
+    const notes = resetsAt === undefined || resetsAt <= now ? [] : [`resets in ${formatSpan(resetsAt - now)}`]
+    // In a short pane the fullest window stays longest.
+    return { ...row, rank: 9 + Math.min(100, percentUsed) / 200, cells: withNotes(row.cells, notes, columns) }
+  })
+  const perTurn = costPerTurn(history)
+  const cost = costRow(meter).map(row => ({
+    ...row, rank: 8, cells: withNotes(row.cells, perTurn === null ? [] : [`${formatUsd(perTurn)} a turn`], columns, SEPARATOR),
   }))
+  // Reused input is good to know; a cache that is never reported costs you on every turn.
+  return [...context, ...limits, ...cost, ...meterRow(meter, columns, 'meter-cache', isCacheUnreported(meter.cache) ? 9 : 5)]
+}
 
-const cacheMix = (view: MeterView, width: number): readonly HudRow[] => {
-  const { read, write, uncached } = view.cache
-  const ratio = hitRatio(view.cache)
-  if (ratio === null || isCacheUnreported(view.cache)) return []
-  const bar = shareBar([
-    { value: read, glyph: '━', tone: 'accent' },
-    { value: write, glyph: '╍', tone: 'accent' },
-    { value: uncached, glyph: '─', tone: 'dim' },
-  ], width)
+const RESULT_ORDER: readonly ResultKind[] = ['shipped', 'answer', 'stopped', 'failed']
+
+/** One column per turn on every row, so reading down a column tells one turn's story. */
+const turnRows = (shown: readonly TurnSample[], width: number, columns: number): readonly HudRow[] => {
+  if (shown.length === 0) return []
+  const durations = shown.map(sample => sample.durationMs)
+  const contexts = shown.map(sample => sample.contextPercent)
+  const known = contexts.filter(percent => percent !== undefined)
+  const edits = shown.reduce((sum, sample) => sum + sample.edits, 0)
+  const results = shown.map(({ outcome, edits: count }) => ({ outcome, hasShipped: count > 0 }))
+  const kinds = results.map(resultKind)
+  const countOf = (kind: ResultKind): number => kinds.filter(other => other === kind).length
+  const chart = (name: string, bars: readonly HudCell[], notes: readonly string[]): readonly HudCell[] =>
+    shown.length < MIN_CHART_POINTS ? withNotes([label(name)], notes, columns, '') : withNotes([label(name), ...bars], notes, columns)
+  const legend = [
+    label(''),
+    ...RESULT_ORDER.filter(kind => countOf(kind) > 0).flatMap((kind): readonly HudCell[] => [RESULT_MARKS[kind], { text: ` ${kind}  `, tone: 'dim' }]),
+  ]
+  const average = durations.reduce((sum, ms) => sum + ms, 0) / durations.length
   return [
-    { key: 'cache-mix', rank: 5, cells: [label('input'), ...bar] },
+    ...(known.length === 0 ? [] : [{
+      key: 'turn-context',
+      rank: 4,
+      cells: chart('context', percentLine(contexts, width, CONTEXT_ALERT_PERCENT), [`peak ${Math.round(Math.max(...known))}%`]),
+    }]),
+    { key: 'turn-time', rank: 6, cells: chart('time', sparkline(durations, width), [`avg ${formatDuration(average)}`, `max ${formatDuration(Math.max(...durations))}`]) },
+    { key: 'turn-edits', rank: 3, cells: chart('edits', sparkline(shown.map(sample => sample.edits), width), [`${edits} total`]) },
     {
-      key: 'cache-legend',
-      rank: 5,
-      cells: [
-        { text: `${gutter('')}━`, tone: 'accent' }, { text: ' cached  ', tone: 'dim' },
-        { text: '╍', tone: 'accent' }, { text: ' stored  ', tone: 'dim' },
-        { text: '─ new', tone: 'dim' },
-      ],
+      key: 'turn-result',
+      rank: 7,
+      cells: withNotes([label('result'), ...resultStrip(results, width)], [
+        `${countOf('shipped')} shipped`,
+        ...(countOf('failed') === 0 ? [] : [`${countOf('failed')} failed`]),
+        ...(countOf('stopped') === 0 ? [] : [`${countOf('stopped')} stopped`]),
+      ], columns),
     },
+    ...(lengthOf(legend) > columns ? [] : [{ key: 'turn-legend', rank: 2, cells: legend }]),
   ]
 }
 
-const historyRows = (history: readonly TurnSample[], totals: SessionTotals, width: number): readonly HudRow[] => {
-  if (history.length === 0) return []
-  const durations = history.map(sample => sample.durationMs)
-  const average = totals.workingMs / Math.max(1, totals.turns)
-  const edits = history.map(sample => sample.edits)
-  const chart = (values: readonly number[], note: string): readonly HudCell[] =>
-    values.length < MIN_CHART_POINTS ? [{ text: note, tone: 'value' }] : [...sparkline(values, width), { text: `  ${note}`, tone: 'dim' }]
-  return [
-    { key: 'turns', rank: 6, cells: [label('turns'), ...chart(durations, `avg ${formatDuration(average)}`)] },
-    { key: 'edits', rank: 4, cells: [label('edits'), ...chart(edits, `${totals.edits} total`)] },
-    {
-      key: 'results',
-      rank: 6,
-      cells: [
-        label('results'),
-        ...resultStrip(history.map(({ outcome, edits: count }) => ({ outcome, hasShipped: count > 0 })), width),
-        { text: `  ${totals.shipped} shipped`, tone: 'dim' },
-      ],
-    },
+const sessionRows = ({ turns, workingMs, commands, failedCommands, greenRuns }: SessionTotals, columns: number): readonly HudRow[] => {
+  const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`
+  const notes = [
+    ...(turns === 0 ? [] : [`${counted(turns, 'turn')} in ${formatSpan(workingMs)}`]),
+    ...(commands === 0 ? [] : [`${counted(commands, 'command')}${failedCommands === 0 ? '' : `, ${failedCommands} failed`}`]),
+    ...(greenRuns === 0 ? [] : [`${greenRuns} test ${greenRuns === 1 ? 'pass' : 'passes'}`]),
   ]
+  return notes.length === 0 ? [] : [{ key: 'session', rank: 1, cells: withNotes([{ text: 'SESSION', tone: 'strong' }], notes, columns) }]
 }
-
-const TURN_KEYS: ReadonlySet<string> = new Set(['turns', 'edits', 'results'])
 
 const blank = (key: string): HudRow => ({ key, rank: 0, cells: [{ text: ' ', tone: 'dim' }] })
 
-/** The Stats tab: the session meter, then charts over this session's turns. */
-export const statsRows = ({ meter, contextTrail, history, totals }: StatsView, columns: number, budget: number): readonly HudRow[] => {
+const heading = (key: string, title: string, note: string, columns: number): HudRow =>
+  ({ key: `head-${key}`, rank: 0, cells: withNotes([{ text: title, tone: 'strong' }], note === '' ? [] : [note], columns) })
+
+/**
+ * The Stats tab: how close the limits are, how the latest turns went, and the session's totals.
+ * A pane too short for that loses the air, then the totals and legend, then the headings; after
+ * that the least important row goes first.
+ */
+export const statsRows = (view: StatsView, columns: number, budget: number): readonly HudRow[] => {
   const width = chartWidth(columns)
-  const rows = [
-    ...meterRow(meter, columns, 'meter-model', 4),
-    ...meterRow(meter, columns, 'meter-context', 9),
-    ...contextChart(contextTrail, width),
-    ...meterRow(meter, columns, 'meter-cache', 8),
-    ...cacheMix(meter, width),
-    ...meterRow(meter, columns, 'meter-limits', 8),
-    ...meterRow(meter, columns, 'meter-cost', 7),
-    ...historyRows(history, totals, width),
-  ]
-  if (rows.length === 0) return [{ key: 'stats-empty', rank: 9, cells: [{ text: 'Charts start after Claude’s first reply.', tone: 'dim' }] }]
-  // A slice of a chart, or a bar without its legend, misleads: those groups stay whole or go.
-  const isCut = (kept: readonly HudRow[], prefix: string): boolean => {
-    const count = (list: readonly HudRow[]) => list.filter(row => row.key.startsWith(prefix)).length
-    return count(kept) < count(rows)
+  const shown = newest(view.history, width)
+  const figures = figureRows(view, columns)
+  const turns = turnRows(shown, width, columns)
+  const session = sessionRows(view.totals, columns)
+  if (figures.length + turns.length + session.length === 0) {
+    return [{ key: 'stats-empty', rank: 9, cells: [{ text: 'Charts start after Claude’s first reply.', tone: 'dim' }] }]
   }
-  const [figures, turns] = [rows.filter(row => !TURN_KEYS.has(row.key)), rows.filter(row => TURN_KEYS.has(row.key))]
-  if (figures.length > 0 && turns.length > 0 && rows.length < budget) return [...figures, blank('stats-gap'), ...turns]
-  const kept = fitRows(rows, budget)
-  const cut = ['context-chart-', 'cache-'].filter(prefix => isCut(kept, prefix))
-  return kept.filter(row => !cut.some(prefix => row.key.startsWith(prefix)))
+  const headed = (title: HudRow, rows: readonly HudRow[]): readonly HudRow[] => (rows.length === 0 ? [] : [title, ...rows])
+  const limitGroup = headed(heading('limits', 'LIMITS', modelNote(view.meter) ?? '', columns), figures)
+  const turnTitle = heading('turns', shown.length === 1 ? 'LAST TURN' : `LAST ${shown.length} TURNS`, shown.length < MIN_CHART_POINTS ? '' : 'old → new', columns)
+  const groups = [limitGroup, headed(turnTitle, turns), session].filter(group => group.length > 0)
+  const layouts = [
+    groups.flatMap((group, index) => (index === 0 ? group : [blank(`gap-${index}`), ...group])),
+    groups.flat(),
+    [...limitGroup, ...headed(turnTitle, turns.filter(row => row.key !== 'turn-legend'))],
+  ]
+  // Without headings the turns' context row would read as a second copy of the gauge.
+  return layouts.find(rows => rows.length > 0 && rows.length <= budget)
+    ?? fitRows([...figures, ...turns.filter(row => row.key !== 'turn-context' && row.key !== 'turn-legend')], budget)
 }
 
 /** Everything the Mochi tab draws from. */
@@ -322,23 +378,6 @@ export type OverviewView = {
   readonly help: string | null
 }
 
-/** Every plan window as a gauge of its own, all lined up under the context's. */
-const limitRows = ({ measure }: MeterView, columns: number): readonly HudRow[] =>
-  (measure?.limits ?? []).map(({ kind, percentUsed }) => {
-    const isHigh = percentUsed >= LIMIT_ALERT_PERCENT
-    const { filled, empty } = barCells(percentUsed / 100, gaugeWidth(columns))
-    return {
-      key: `limit-${kind}`,
-      rank: 6,
-      cells: [
-        label(windowLabel(kind)),
-        { text: `${column(String(Math.round(percentUsed)), 3)}% `, tone: isHigh ? 'alert' : 'strong' },
-        ...(filled > 0 ? [{ text: BAR_GLYPH.repeat(filled), tone: isHigh ? 'alert' as const : 'accent' as const }] : []),
-        ...(empty > 0 ? [{ text: BAR_GLYPH.repeat(empty), tone: 'track' as const }] : []),
-      ],
-    }
-  })
-
 const fileRows = (files: readonly ChangedFile[]): readonly HudRow[] => [
   ...files.slice(0, MAX_LISTED_FILES).map(({ name, folder, isLive }, index): HudRow => ({
     key: `file-${index}`,
@@ -381,7 +420,7 @@ export const overviewRows = ({ now, files, mochi, help }: OverviewView, columns:
   const layout = (extraCount: number, crew: readonly HudRow[]): readonly HudRow[] => {
     const shown = extras.slice(0, extraCount)
     const core = coreRows(shown.includes(listed) && isLineCovered ? { ...now, filesLine: null } : now, columns, crew)
-    const figures = [...core.filter(row => !isSession(row)), ...limitRows(now.meter, columns), ...costRow(now.meter)]
+    const figures = [...core.filter(row => !isSession(row)), ...limitRows(now.meter, gaugeWidth(columns)), ...costRow(now.meter)]
     return [figures, core.filter(isSession), ...shown]
       .filter(group => group.length > 0)
       .flatMap((group, index) => (index === 0 ? group : [blank(`gap-${index}`), ...group]))

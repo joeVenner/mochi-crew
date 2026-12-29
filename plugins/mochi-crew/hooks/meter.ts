@@ -146,13 +146,14 @@ export const formatTokens = (count: number): string => {
 
 const trimZero = (fixed: string): string => fixed.replace(/\.0$/, '')
 
-/** A short span: `12s`, `4m`, `1h5m`, `3h`. */
+/** A short span: `12s`, `4m`, `1h5m`, `3h`, `2d4h`. */
 export const formatSpan = (ms: number): string => {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes}m`
   const hours = Math.floor(minutes / 60)
+  if (hours >= 24) return hours % 24 === 0 ? `${hours / 24}d` : `${Math.floor(hours / 24)}d${hours % 24}h`
   const rest = minutes % 60
   return rest === 0 ? `${hours}h` : `${hours}h${rest}m`
 }
