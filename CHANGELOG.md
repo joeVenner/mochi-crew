@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-29
+
 ### Added
 
 - A scratch tab (`6`): the session's scratchpad as a live tree, newest first, and the other temp files
