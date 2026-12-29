@@ -17,8 +17,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
-- The menu under the scene stays in place when you switch tabs, instead of moving sideways with the
-  length of each tab's lines.
+- The menu under the scene stays in place when you switch tabs. It fills the pane with an even margin
+  on both sides, and so do the line under the tabs and the bars.
 
 ## [1.13.0] - 2026-12-29
 

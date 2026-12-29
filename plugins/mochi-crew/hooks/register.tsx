@@ -16,7 +16,7 @@ import { XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinis
 import { EMPTY_STATS, applyEdit, levelOf, parseStats } from './game'
 import type { HudTone } from './charts'
 import { addContextPoint, addSample, editsOfTurn, sampleOf } from './history'
-import { gutter, ruleFor } from './hud'
+import { gutter, hudRule, hudWidthFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
 import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
@@ -3077,7 +3077,7 @@ export const register: Register = (on, options) => {
     const paneRows = e.props.scroll.bodyRows
     const chromeIn = (width: number): number => 2 + heightIn(tabs, width) + 1
     const beside = isTerminal && e.props.placement === 'inline' ? planBeside(e.props.bodyColumns, paneRows, chromeIn(MIN_BESIDE_HUD_COLUMNS), setting) : null
-    const columns = beside?.hudColumns ?? e.props.bodyColumns
+    const columns = beside?.hudColumns ?? hudWidthFor(e.props.bodyColumns)
     const inner = columns - 2
     const { scene, bodyBudget } = beside ?? planPane(paneRows, chromeIn(columns), setting, isTerminal)
     const budget = Math.max(1, bodyBudget - (heightIn(controls, columns) - 1))
@@ -3264,8 +3264,8 @@ export const register: Register = (on, options) => {
 
     const control = (item: PaneControl) => <Button key={item.key} hotkey={item.hotkey} plain label={item.label} onPress={item.onPress} />
     const hud = (
-      // As wide as the pane on every tab: sized by its lines, the menu would move under the centered scene.
-      <Box flexDirection="column" alignItems="flex-start" paddingX={1} width="100%">
+      // One width on every tab: sized by its lines, the menu would move under the centered scene.
+      <Box flexDirection="column" alignItems="flex-start" paddingX={1} width={columns}>
         <Text wrap="truncate-end">
           <Text color={isTrouble ? THEME.alert : ACCENT}>▍ </Text>
           <Text bold color={isTrouble ? THEME.alert : isTurnShown ? THEME.good : undefined}>{status}</Text>
@@ -3280,7 +3280,7 @@ export const register: Register = (on, options) => {
             )
             : control(item))}
         </Box>
-        <Text dimColor>{ruleFor(columns)}</Text>
+        <Text dimColor>{hudRule(columns)}</Text>
         {body}
         <Box flexDirection="row" flexWrap="wrap" columnGap={CONTROL_GAP}>{controls.map(control)}</Box>
       </Box>
@@ -3303,7 +3303,7 @@ export const register: Register = (on, options) => {
 
     hudRefresh?.cancel()
     hudRefresh = undefined
-    sceneWidth = beside?.sceneColumns ?? sceneWidthFor(columns)
+    sceneWidth = beside?.sceneColumns ?? sceneWidthFor(e.props.bodyColumns)
     ensureTicker($)
     const elements = $.ui.resolve(e)
     if (!('Raster' in elements)) return hud

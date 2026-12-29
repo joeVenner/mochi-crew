@@ -815,7 +815,7 @@ describe('pane buttons', () => {
       await ui.press({ key: `tab-${tab}` })
       const [scene, menu] = ((await ui.drawn()) as { children: readonly { type: string; props: { width?: unknown } }[] }).children
       expect(scene?.type).toBe('Raster')
-      expect(menu?.props.width).toBe('100%')
+      expect(menu?.props.width).toBe(86)
     }
     await ui.unmount()
   })
