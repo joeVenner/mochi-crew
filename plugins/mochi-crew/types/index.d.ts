@@ -89,7 +89,19 @@ export type TurnLedger = {
 }
 
 /** The HUD's tabs: what is happening, charts, the file tree, Mochi's own stats and care, and the calls Claude makes. */
-export type HudTab = 'now' | 'stats' | 'files' | 'mochi' | 'net'
+export type HudTab = 'now' | 'stats' | 'files' | 'mochi' | 'net' | 'scratch'
+
+/** What the Scratch tab shows: paths only, never what a file holds. */
+export type ScratchView = {
+  /** The path picked with the keys; null picks the first. */
+  readonly selected: string | null
+  /** Folders opened in the tree. */
+  readonly open: readonly string[]
+  /** The file shown in the pane, if one is. */
+  readonly preview: string | null
+  /** The first line on screen of that file. */
+  readonly line: number
+}
 
 /** Where a request goes: this machine or its network, outside, or unknown while a variable hides the host. */
 export type NetPlace = 'local' | 'external' | 'unknown'
@@ -453,6 +465,9 @@ declare module 'claude-code' {
       isNetRaw: boolean
       /** Net tab: counts up when a call changes, so an open tab redraws. */
       netRevision: number
+      scratchView: ScratchView
+      /** Counts changes to what was read from disk, so an open tab redraws. */
+      scratchRevision: number
       /** Stats tab: this session's finished turns, oldest first. */
       history: readonly TurnSample[]
       /** Stats tab: the context fill (percent) at each change, oldest first. */

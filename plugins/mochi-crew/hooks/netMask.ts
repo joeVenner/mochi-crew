@@ -130,12 +130,15 @@ export const secretsOf = (call: NetCall): readonly string[] => {
 // A call is never changed in place, so what was found for it holds; it goes when the call does.
 const secretsByCall = new WeakMap<NetCall, readonly string[]>()
 
+/** Hides what looks like a secret in a text of its own, such as a file. */
+export const maskText = (text: string): string => maskForModel(maskHttp(maskJsonFields(text.replace(INVISIBLE, ''))), MAX_LINE, MAX_LINE)
+
 /** Hides a call's secrets in any text shown of it: first those it names, then what looks like one. */
 export const maskCallText = (call: NetCall, text: string): string => {
   const secrets = secretsByCall.get(call) ?? secretsOf(call)
   secretsByCall.set(call, secrets)
   const known = secrets.reduce((masked, secret) => masked.split(secret).join(MASK), text.replace(INVISIBLE, ''))
-  return maskForModel(maskHttp(maskJsonFields(known)), MAX_LINE, MAX_LINE)
+  return maskText(known)
 }
 
 /** The same for a header line, where the name alone decides. */

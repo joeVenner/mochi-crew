@@ -22,6 +22,9 @@ import type { HudRow } from './hudTabs'
 import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
 import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, watchBash, watchFetch, watchMcp, watchSearch } from './net'
 import type { NetRow } from './netView'
+import { clearScratch, moveScratch, openScratch, readScratchKeys, readScratchRows, toggleScratch, watchTemp } from './scratch'
+import type { ScratchRow } from './scratchTree'
+import { tempPathOf, tempPathsIn } from './scratchTree'
 import type { EditorEnv, ShimEnv } from './editor'
 import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
@@ -1041,6 +1044,7 @@ const resetConversation = async ($: EngineInterface): Promise<void> => {
   await update($, meterMeasure, (): Measure | null => NO_MEASURE)
   await update($, contextTrail, (): readonly number[] => NO_TRAIL)
   await clearNet($)
+  await clearScratch($)
 }
 
 /** Toasts each heads-up the latest figures newly call for, once per crossing. */
@@ -2868,7 +2872,7 @@ export const register: Register = (on, options) => {
       await $.command.register({
         name,
         description: 'Open the Mochi crew pane, read the session journal or meter, show the file tree, quiz you on the project, set the session badge, change outfit, toggle sound',
-        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
+        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net|scratch> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
       })
     }
     // The tree is read only for an open pane, so its first read waits for this one to open.
@@ -2939,6 +2943,12 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'WebFetch' }, ($, e, next) => watchFetch($, e.url, e.agentId, () => next(e)))
   on('tool.run', { tool: 'WebSearch' }, ($, e, next) => watchSearch($, e.query, e.agentId, () => next(e)))
   on('tool.run', { tool: /^mcp__/ }, ($, e, next) => watchMcp($, e, () => next(e)))
+
+  // The Scratch tab notes the temp paths a call named, once it has run.
+  on('tool.run', { tool: 'Bash' }, ($, e, next) => watchTemp($, tempPathsIn(e.command), e.agentId, () => next(e)))
+  on('tool.run', { tool: 'Write' }, ($, e, next) => watchTemp($, tempPathOf(e.file_path), e.agentId, () => next(e)))
+  on('tool.run', { tool: 'Edit' }, ($, e, next) => watchTemp($, tempPathOf(e.file_path), e.agentId, () => next(e)))
+  on('tool.run', { tool: 'Read' }, ($, e, next) => watchTemp($, tempPathOf(e.file_path), e.agentId, () => next(e)))
 
   // Every chunk of a model's answer goes on as it came; only the times and the result are noted.
   on('turn.step', async function* ($, e, next) {
@@ -3038,11 +3048,19 @@ export const register: Register = (on, options) => {
       { key: 'net-open', hotkey: 'o', label: netKeys.isOpen ? 'back' : 'open', onPress: press(() => openNet($)) },
       { key: 'net-raw', hotkey: 'm', label: netKeys.isRaw ? 'mask secrets' : 'show secrets', onPress: press(() => toggleRaw($)) },
     ]
+    const scratchKeys = tab === 'scratch' ? await readScratchKeys($) : null
+    const scratchControls: readonly PaneControl[] = scratchKeys === null ? [] : [
+      { key: 'scratch-down', hotkey: 'j', label: 'down', onPress: press(() => moveScratch($, 1)) },
+      { key: 'scratch-up', hotkey: 'k', label: 'up', onPress: press(() => moveScratch($, -1)) },
+      { key: 'scratch-preview', hotkey: 'p', label: scratchKeys.action, onPress: press(() => toggleScratch($)) },
+      ...(isTerminal ? [{ key: 'scratch-open', hotkey: 'o', label: 'open outside', onPress: press(() => openScratch($, e.surface)) }] : []),
+    ]
     const controls: readonly PaneControl[] = [
       { key: 'tutor', hotkey: 'q', label: 'tutor', onPress: press(() => openTutor($)) },
       ...(isTerminal ? [{ key: 'scene', hotkey: 'v', label: 'scene', onPress: press(() => runMascotCommand($, 'scene')) }] : []),
       ...(tab === 'files' ? filesControls : []),
       ...netControls,
+      ...scratchControls,
       ...(tab === 'mochi' ? [
         { key: 'pet', hotkey: 'p', label: 'pet', onPress: press(() => react($, 'pet')) },
         { key: 'feed', hotkey: 'f', label: 'feed', onPress: press(() => react($, 'feed')) },
@@ -3179,6 +3197,11 @@ export const register: Register = (on, options) => {
       ? hudRow({ key, cells, rank: 0 })
       : <Button key={key} plain onPress={press(() => openNet($, callId))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
 
+    /** A file's row previews it, a folder's opens or closes it. */
+    const scratchRow = ({ key, cells, path }: ScratchRow) => path === undefined
+      ? hudRow({ key, cells, rank: 0 })
+      : <Button key={key} plain onPress={press(() => toggleScratch($, path))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
+
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
     const readStatsView = async () =>
       ({ meter: await readMeterView($, isWorking), contextTrail: await read($, contextTrail), history: await read($, history), totals: await read($, journal) })
@@ -3219,6 +3242,8 @@ export const register: Register = (on, options) => {
           return mochiRows(await readMochiView(), columns, budget).map(hudRow)
         case 'net':
           return (await readNetRows($, inner, budget, now)).map(netRow)
+        case 'scratch':
+          return (await readScratchRows($, inner, budget, now)).map(scratchRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.
