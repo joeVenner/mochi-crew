@@ -13,11 +13,11 @@ const NOTHING: HttpReply = { statuses: [], headers: [], body: null }
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** curl's `-w` text as a pattern whose first group is the status; null when it prints none. */
-const writeOutPattern = (writeOut: string, isAtEnd: boolean): RegExp | null => {
+/** curl's `-w` text as a pattern's source whose first group is the status; null when it prints none. */
+const writeOutSource = (writeOut: string): string | null => {
   if (!/%\{(?:http_code|response_code)\}/.test(writeOut)) return null
   let hasStatus = false
-  const source = writeOut.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r').trim()
+  return writeOut.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r').trim()
     .split(/(%\{\w+\}|\$\{?\w+\}?)/)
     .map(piece => {
       if (/^%\{(?:http_code|response_code)\}$/.test(piece) && !hasStatus) {
@@ -27,7 +27,22 @@ const writeOutPattern = (writeOut: string, isAtEnd: boolean): RegExp | null => {
       return /^(?:%\{|\$)/.test(piece) ? '[^\\n]{0,300}?' : escaped(piece)
     })
     .join('')
-  return new RegExp(isAtEnd ? `${source}\\s*$` : source, 'g')
+}
+
+const writeOutPattern = (writeOut: string): RegExp | null => {
+  const source = writeOutSource(writeOut)
+  return source === null ? null : new RegExp(source, 'g')
+}
+
+/**
+ * What `-w` printed after a response: the status, and the body before it. It is looked for from the
+ * end, as a body can hold numbers of its own. The body is null when `-w` starts with another
+ * variable, since nothing then says where the body stops.
+ */
+const printedAfter = (writeOut: string, output: string): { readonly status: number; readonly body: string | null } | null => {
+  const source = writeOutSource(writeOut)
+  const match = source === null ? null : new RegExp(`^([\\s\\S]*)${source}\\s*$`).exec(output)
+  return match === null ? null : { status: Number(match[2]), body: /^\s*(?:\\[nrt])*\s*(?:%\{(?!http_code|response_code)|\$)/.test(writeOut) ? null : match[1] ?? '' }
 }
 
 /** A printed `HTTP/1.1 200 OK` block, the last one after redirects, and what follows it. */
@@ -49,17 +64,17 @@ const isBodyElsewhere = ({ outFile }: HttpRequest): boolean => outFile !== null 
 
 const readOne = (request: HttpRequest, output: string): HttpReply => {
   if (isBodyElsewhere(request)) {
-    const pattern = request.writeOut === null ? null : writeOutPattern(request.writeOut, false)
+    const pattern = request.writeOut === null ? null : writeOutPattern(request.writeOut)
     const statuses = pattern === null ? [] : [...output.matchAll(pattern)].map(match => Number(match[1]))
     // Two answers for one request mean the pattern caught something else.
     return { ...NOTHING, statuses: request.isLoop || statuses.length === 1 ? statuses : [] }
   }
   if (request.isLoop) return NOTHING
-  const pattern = request.writeOut === null ? null : writeOutPattern(request.writeOut, true)
-  const printed = pattern === null ? null : pattern.exec(output)
-  const text = printed === null ? output : output.slice(0, printed.index)
+  const printed = request.writeOut === null ? null : printedAfter(request.writeOut, output)
+  if (printed !== null && printed.body === null) return { ...NOTHING, statuses: [printed.status] }
+  const text = printed?.body ?? output
   const split = request.hasHeadersInOutput ? splitHeaders(text) : null
-  const status = split?.status ?? (printed === null ? undefined : Number(printed[1]))
+  const status = split?.status ?? printed?.status
   return { statuses: status === undefined ? [] : [status], headers: split?.headers ?? [], body: split?.body ?? text }
 }
 
@@ -78,14 +93,14 @@ const countedStatuses = (requests: readonly HttpRequest[], output: string): read
   const found: (readonly number[])[] = requests.map(() => [])
   const groups = new Map<string, number[]>()
   requests.forEach(({ writeOut, isCaptured }, index) => {
-    if (writeOut === null || isCaptured || writeOutPattern(writeOut, false) === null) return
+    if (writeOut === null || isCaptured || writeOutPattern(writeOut) === null) return
     const key = isDistinct(writeOut) ? writeOut : ''
     groups.set(key, [...(groups.get(key) ?? []), index])
   })
   let rest = output
   // Distinct texts first, and taken out, so `HTTP 200` is not read again as a bare 200.
   for (const [writeOut, indexes] of [...groups].sort(([a], [b]) => b.length - a.length)) {
-    const pattern = writeOut === '' ? BARE_CODE : writeOutPattern(writeOut, false)
+    const pattern = writeOut === '' ? BARE_CODE : writeOutPattern(writeOut)
     if (pattern === null) continue
     const codes = [...rest.matchAll(pattern)].map(match => Number(match[1]))
     rest = rest.replace(pattern, '')
