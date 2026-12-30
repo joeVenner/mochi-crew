@@ -1,5 +1,6 @@
 import type { NetFilter, NetPlace } from '../types'
 import type { UsageCounts } from './meter'
+import type { NetConnection } from './netSockets'
 
 /** Text kept from a call, and how long it was before it was cut. */
 export type NetText = { readonly text: string; readonly length: number }
@@ -41,6 +42,8 @@ export type NetCall = {
   /** The shell command it was read from. */
   readonly command?: NetText
   readonly model?: ModelCall
+  /** What was seen of its connections while the command ran. */
+  readonly connection?: NetConnection
   readonly note?: string
 }
 

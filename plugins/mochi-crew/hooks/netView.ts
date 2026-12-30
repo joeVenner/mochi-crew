@@ -49,13 +49,28 @@ export const statusLabel = ({ statuses, outcome }: NetCall): string => {
 
 const toneOf = ({ outcome }: NetCall): HudTone => (outcome === 'failed' ? 'alert' : outcome === 'ok' ? 'good' : outcome === 'running' ? 'accent' : 'dim')
 
+/** A call only seen from outside: its first and last sighting say roughly how long it took. */
+const isSeen = ({ method }: NetCall): boolean => method === 'TCP'
+
 /** How long it took; `<` when the command around it did more, so it took at most that. */
-const timeLabel = ({ isTimeOwn, startedAt, endedAt }: NetCall): string => (endedAt === null ? '…' : `${isTimeOwn ? '' : '<'}${formatMs(endedAt - startedAt)}`)
+const timeLabel = (call: NetCall): string => {
+  const { isTimeOwn, startedAt, endedAt } = call
+  if (endedAt === null) return '…'
+  if (isSeen(call)) return endedAt === startedAt ? '–' : `~${formatMs(endedAt - startedAt)}`
+  return `${isTimeOwn ? '' : '<'}${formatMs(endedAt - startedAt)}`
+}
+
+/** The response's size; for a call only seen from outside, what its connections received. */
+const sizeLabel = ({ responseBody, connection }: NetCall): string => {
+  const size = responseBody?.length ?? connection?.received
+  return size === undefined ? '' : formatBytes(size)
+}
 
 const inputOf = ({ model }: NetCall): number =>
   model?.usage === null || model?.usage === undefined ? 0 : model.usage.input_tokens + model.usage.cache_read_input_tokens + model.usage.cache_creation_input_tokens
 
 const nameOf = (call: NetCall): string => {
+  if (isSeen(call) && (call.connection?.addresses.length ?? 0) > 1) return `${call.name} · ${call.connection?.addresses.length} addresses`
   if (call.model === undefined) return call.statuses.length > 1 ? `${call.name} ×${call.statuses.length}` : call.name
   return call.model.usage === null ? `${call.model.messageCount} messages` : `${formatTokens(inputOf(call))} in, ${formatTokens(call.model.usage.output_tokens)} out`
 }
@@ -87,7 +102,7 @@ const callRow = (call: NetCall, isSelected: boolean, columns: number, isRaw: boo
       { text: cell(shown(call, call.method, isRaw), methodWidth), tone: 'dim' },
       { text: cell(shown(call, call.where, isRaw), whereWidth), tone: call.place === 'local' ? 'accent' : 'value' },
       { text: cell(shown(call, nameOf(call), isRaw), Math.max(4, room - whereWidth)), tone: 'value' },
-      ...(isNarrow ? [] : [{ text: right(call.responseBody === null ? '' : formatBytes(call.responseBody.length), SIZE), tone: 'dim' as const }]),
+      ...(isNarrow ? [] : [{ text: right(sizeLabel(call), SIZE), tone: 'dim' as const }]),
       { text: right(timeLabel(call), TIME), tone: 'dim' },
       ...(bar === null ? [] : [{ text: bar, tone: toneOf(call) }]),
     ],
@@ -95,7 +110,7 @@ const callRow = (call: NetCall, isSelected: boolean, columns: number, isRaw: boo
 }
 
 /** The tab's list: a line of totals, then the calls that fit, oldest first, around the picked one. */
-export const netListRows = (log: NetLog, filter: NetFilter, selected: number | null, isRaw: boolean, columns: number, budget: number, now: number): readonly NetRow[] => {
+export const netListRows = (log: NetLog, filter: NetFilter, selected: number | null, isRaw: boolean, columns: number, budget: number, now: number, isWatching = true): readonly NetRow[] => {
   const calls = filterCalls(log.calls, filter)
   const count = (outcome: NetCall['outcome']): number => calls.filter(call => call.outcome === outcome).length
   const [running, failed] = [count('running'), count('failed')]
@@ -106,7 +121,7 @@ export const netListRows = (log: NetLog, filter: NetFilter, selected: number | n
       { text: `${filter} ${calls.length}`, tone: 'value' },
       { text: running > 0 ? ` · ${running} running` : '', tone: 'accent' },
       { text: failed > 0 ? ` · ${failed} failed` : '', tone: 'alert' },
-      { text: `${log.dropped > 0 ? ` · ${log.dropped} older dropped` : ''}${isRaw ? ' · secrets shown' : ''}`, tone: 'dim' },
+      { text: `${log.dropped > 0 ? ` · ${log.dropped} older dropped` : ''}${isRaw ? ' · secrets shown' : ''}${isWatching ? '' : ' · not watching connections'}`, tone: 'dim' },
     ],
   }
   if (calls.length === 0) {
@@ -172,8 +187,12 @@ const modelFacts = (call: NetCall): readonly string[] => {
 const factsOf = (call: NetCall, now: number): readonly string[] => [
   ...(call.kind === 'model' || call.url === '' ? [] : [`url: ${call.url}`]),
   `status: ${call.statuses.length > 0 ? call.statuses.map(status => (status === 0 ? 'no answer' : String(status))).join(', ') : call.outcome === 'done' ? 'not shown by the command' : call.outcome}`,
-  `time: ${call.endedAt === null ? 'so far ' : call.isTimeOwn ? '' : 'at most '}${formatMs((call.endedAt ?? now) - call.startedAt)}`,
+  isSeen(call) && call.endedAt === call.startedAt ? 'time: seen once' : `time: ${call.endedAt === null ? 'so far ' : isSeen(call) ? 'about ' : call.isTimeOwn ? '' : 'at most '}${formatMs((call.endedAt ?? now) - call.startedAt)}`,
   ...(call.responseBody === null ? [] : [`size: ${formatBytes(call.responseBody.length)}`]),
+  ...(call.connection === undefined ? [] : [
+    `connected to: ${call.connection.addresses.join(', ')}`,
+    `traffic: ${formatBytes(call.connection.received)} in, ${formatBytes(call.connection.sent)} out`,
+  ]),
   ...modelFacts(call),
   ...(call.note === undefined ? [] : [call.note]),
 ]

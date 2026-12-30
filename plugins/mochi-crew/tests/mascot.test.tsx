@@ -790,7 +790,7 @@ describe('pane buttons', () => {
     const expected = {
       now: [], stats: [], files: ['diff:d', 'files:t'],
       mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
-      net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m'],
+      net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m', 'net-watch:w'],
       scratch: ['scratch-down:j', 'scratch-up:k', 'scratch-preview:p'],
     } as const
     for (const surface of ['terminal', 'desktop'] as const) {

@@ -480,6 +480,8 @@ declare module 'claude-code' {
       netView: NetView
       /** Net tab: whether secrets show as they are (saved across sessions). */
       isNetRaw: boolean
+      /** Net tab: whether it looks at the connections commands open (saved across sessions). */
+      isNetWatching: boolean
       /** Net tab: counts up when a call changes, so an open tab redraws. */
       netRevision: number
       scratchView: ScratchView

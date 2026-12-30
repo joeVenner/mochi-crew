@@ -20,7 +20,7 @@ import { gutter, hudRule, hudWidthFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
 import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
-import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, watchBash, watchFetch, watchMcp, watchSearch } from './net'
+import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, toggleWatching, watchBash, watchFetch, watchMcp, watchSearch } from './net'
 import type { NetRow } from './netView'
 import { clearScratch, moveScratch, openScratch, readScratchKeys, readScratchRows, toggleScratch, watchTemp } from './scratch'
 import type { ScratchRow } from './scratchTree'
@@ -3060,6 +3060,7 @@ export const register: Register = (on, options) => {
       { key: 'net-up', hotkey: 'k', label: 'up', onPress: press(() => moveNet($, -1)) },
       { key: 'net-open', hotkey: 'o', label: netKeys.isOpen ? 'back' : 'open', onPress: press(() => openNet($)) },
       { key: 'net-raw', hotkey: 'm', label: netKeys.isRaw ? 'mask secrets' : 'show secrets', onPress: press(() => toggleRaw($)) },
+      ...(netKeys.isOpen ? [] : [{ key: 'net-watch', hotkey: 'w', label: netKeys.isWatching ? 'stop watching' : 'watch', onPress: press(() => toggleWatching($)) }]),
     ]
     const scratchKeys = tab === 'scratch' ? await readScratchKeys($) : null
     const scratchControls: readonly PaneControl[] = scratchKeys === null ? [] : [

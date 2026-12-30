@@ -21,15 +21,20 @@ import type { HttpReply } from './netResponse'
 import { readReplies } from './netResponse'
 import type { NetRow } from './netView'
 import { detailLines, keptDetail, netListRows, turnedDetail } from './netView'
+import type { Watching } from './netWatch'
+import { stopWatching, watchConnections } from './netWatch'
 import { isSecretPath } from './tutorDigest'
 
 export const FRESH_NET_VIEW: NetView = { filter: 'all', selected: null, isOpen: false, line: 0 }
 const netView = atom({ plugin: 'mochi-crew', key: 'netView' } as const, FRESH_NET_VIEW)
 const isNetRaw = atom({ plugin: 'mochi-crew', key: 'isNetRaw' } as const, false)
+const isNetWatching = atom({ plugin: 'mochi-crew', key: 'isNetWatching' } as const, true)
 const netRevision = atom({ plugin: 'mochi-crew', key: 'netRevision' } as const, 0)
 
 /** The store key of the choice to show secrets, saved across sessions. */
 const RAW_KEY = 'netRaw'
+/** The store key of the choice to watch connections, on unless turned off. */
+const WATCH_KEY = 'netWatch'
 /** A model request's messages shown, newest kept; the rest are counted. */
 const MAX_MESSAGES = 12
 
@@ -74,10 +79,11 @@ type Run = () => Promise<ToolCallResult>
 type Finish = (ran: ToolCallResult | null, ids: readonly number[], endedAt: number) => void | Promise<void>
 
 /** Runs a call between two notes. The run's own result or failure always goes back as it came. */
-async function watch($: EngineInterface, fresh: (startedAt: number) => readonly NewCall[], run: Run, finish: Finish): Promise<ToolCallResult> {
+async function watch($: EngineInterface, fresh: (startedAt: number) => readonly NewCall[], run: Run, finish: Finish, onBegin?: (ids: readonly number[]) => void): Promise<ToolCallResult> {
   const startedAt = await startTime($)
   if (startedAt === null) return run()
   const ids = begin($, fresh(startedAt))
+  onBegin?.(ids)
   let ran: ToolCallResult | null = null
   try {
     ran = await run()
@@ -166,7 +172,7 @@ async function finishBash($: EngineInterface, parsed: ParsedCommand, since: numb
 }
 
 /** Records the HTTP requests a shell command makes; any other command passes straight through. */
-export async function watchBash($: EngineInterface, command: string, agentId: string | undefined, run: Run): Promise<ToolCallResult> {
+async function watchRequests($: EngineInterface, command: string, agentId: string | undefined, watching: Watching | null, run: Run): Promise<ToolCallResult> {
   const parsed = parseCommand(command)
   if (parsed.requests.length === 0) return run()
   let since = 0
@@ -181,7 +187,20 @@ export async function watchBash($: EngineInterface, command: string, agentId: st
         ...(agentId === undefined ? {} : { agentId }),
       }
     })
-  }, run, (ran, ids, endedAt) => finishBash($, parsed, since, ran, ids, endedAt))
+  }, run, (ran, ids, endedAt) => finishBash($, parsed, since, ran, ids, endedAt), ids => watching?.list({ requests: parsed.requests, ids }))
+}
+
+/** Records what a shell command says it requests, and the connections it is seen to open. */
+export async function watchBash($: EngineInterface, command: string, agentId: string | undefined, run: Run): Promise<ToolCallResult> {
+  const isWatching = await read($, isNetWatching).catch(() => false)
+  const watching = isWatching ? watchConnections($, command, agentId, { add: call => begin($, [call])[0], change: (id, what) => change($, id, what) }) : null
+  let ran: ToolCallResult | null = null
+  try {
+    ran = await watchRequests($, command, agentId, watching, run)
+    return ran
+  } finally {
+    watching?.end(bashOutput(ran).isBackground)
+  }
 }
 
 type FetchOutput = { readonly code?: unknown; readonly siteStatus?: unknown; readonly bytes?: unknown; readonly result?: unknown }
@@ -312,6 +331,7 @@ async function loadMessages($: EngineInterface, call: NetCall): Promise<void> {
 
 /** Forgets every call: the conversation ended. Ids go on, so a late result finds nothing. */
 export async function clearNet($: EngineInterface): Promise<void> {
+  stopWatching()
   log = { ...EMPTY_LOG, nextId: log.nextId }
   detail = undefined
   await update($, netView, (): NetView => FRESH_NET_VIEW)
@@ -324,6 +344,11 @@ export async function loadNet($: EngineInterface): Promise<void> {
     return undefined
   })
   await update($, isNetRaw, () => saved === true)
+  const savedWatch = await $.store.get(WATCH_KEY).catch((error: unknown) => {
+    logDebug($, 'read the saved choice', error)
+    return undefined
+  })
+  await update($, isNetWatching, () => savedWatch !== false)
 }
 
 export async function stepFilter($: EngineInterface): Promise<null> {
@@ -339,6 +364,16 @@ export async function toggleRaw($: EngineInterface): Promise<string> {
     return false
   })
   return `${isRaw ? 'Secrets show as they are in the net tab.' : 'Secrets are masked again.'}${isSaved ? '' : ' (could not save it for next time)'}`
+}
+
+/** Turns looking at commands' connections on or off; remembered. */
+export async function toggleWatching($: EngineInterface): Promise<string> {
+  const isOn = await update($, isNetWatching, current => !current)
+  const isSaved = await $.store.set(WATCH_KEY, isOn).then(() => true, (error: unknown) => {
+    logDebug($, 'save the choice', error)
+    return false
+  })
+  return `${isOn ? 'Mochi watches the connections commands open, on macOS.' : 'Commands are listed only by what they say.'}${isSaved ? '' : ' (could not save it for next time)'}`
 }
 
 /** Moves the pick in the list, or turns a page of the open call. */
@@ -362,10 +397,10 @@ export async function openNet($: EngineInterface, id?: number): Promise<null> {
 }
 
 /** What the tab draws, and which keys fit it. */
-export type NetScreen = { readonly rows: readonly NetRow[]; readonly isOpen: boolean; readonly isRaw: boolean }
+export type NetScreen = { readonly rows: readonly NetRow[]; readonly isOpen: boolean; readonly isRaw: boolean; readonly isWatching: boolean }
 
-export async function readNetKeys($: EngineInterface): Promise<Pick<NetScreen, 'isOpen' | 'isRaw'>> {
-  return { isOpen: (await read($, netView)).isOpen, isRaw: await read($, isNetRaw) }
+export async function readNetKeys($: EngineInterface): Promise<Pick<NetScreen, 'isOpen' | 'isRaw' | 'isWatching'>> {
+  return { isOpen: (await read($, netView)).isOpen, isRaw: await read($, isNetRaw), isWatching: await read($, isNetWatching) }
 }
 
 /** The tab's lines in `columns` by `budget`; read while drawing, so it follows every change. */
@@ -375,7 +410,7 @@ export async function readNetRows($: EngineInterface, columns: number, budget: n
   const isRaw = await read($, isNetRaw)
   const call = view.isOpen ? log.calls.find(one => one.id === view.selected) : undefined
   if (view.isOpen && call === undefined) return [{ key: 'net-gone', cells: [{ text: 'That call is no longer kept.', tone: 'dim' }] }]
-  if (call === undefined) return netListRows(log, view.filter, view.selected, isRaw, columns, budget, now)
+  if (call === undefined) return netListRows(log, view.filter, view.selected, isRaw, columns, budget, now, await read($, isNetWatching))
   const key = `${isRaw}:${columns}:${call.endedAt === null ? revision : ''}`
   if (detail?.call !== call || detail.key !== key) detail = { call, key, rows: detailLines(call, isRaw, columns, now) }
   const page = Math.max(1, budget - 1)
