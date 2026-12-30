@@ -110,7 +110,7 @@ const bashOutcome = (request: HttpRequest, reply: HttpReply, isAlone: boolean, i
   if (reply.statuses.length > 0) return outcomeOfStatuses(reply.statuses)
   // The shell does not wait for what it puts in the background, so its exit says nothing of it.
   if (!isAlone || request.isBackground === true) return 'done'
-  return isError ? 'failed' : EXIT_TELLS.has(request.tool) ? 'ok' : 'done'
+  return isError ? 'failed' : EXIT_TELLS.has(request.tool) || request.service !== undefined ? 'ok' : 'done'
 }
 
 /** The body a request saved to a file, when the file is plainly that: absolute, regular, written since. */
@@ -173,7 +173,8 @@ export async function watchBash($: EngineInterface, command: string, agentId: st
   return watch($, startedAt => {
     since = startedAt
     return parsed.requests.map((request): NewCall => {
-      const { place, where, path } = targetOf(request.url)
+      const { path, ...target } = targetOf(request.url)
+      const { place, where } = request.service === undefined ? target : { place: request.service.place, where: request.service.name }
       return {
         kind: 'http', method: request.method, place, where, name: request.label ?? path, url: request.url, startedAt, isTimeOwn: parsed.partCount === 1 && request.isBackground !== true,
         requestHeaders: request.headers, requestBody: request.body === null ? null : netText(request.body), command: netText(command),

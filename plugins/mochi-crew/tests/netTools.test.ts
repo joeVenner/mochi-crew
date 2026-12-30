@@ -1,0 +1,85 @@
+import { describe, expect, test } from 'claude-code/testing'
+import type { HttpRequest } from '../hooks/netParse'
+import { parseCommand } from '../hooks/netParse'
+import type { NetCall } from '../hooks/netLog'
+import { EMPTY_LOG, addCalls, netText } from '../hooks/netLog'
+import { maskCallText, printsSecret } from '../hooks/netMask'
+
+const all = (command: string): readonly HttpRequest[] => parseCommand(command).requests
+const one = (command: string): HttpRequest => {
+  const requests = all(command)
+  expect(requests).toHaveLength(1)
+  return requests[0] as HttpRequest
+}
+const row = (command: string): readonly [string, string | undefined, string | undefined] => {
+  const { method, service, label } = one(command)
+  return [method, service?.name, label]
+}
+const callFor = (command: string): NetCall =>
+  addCalls(EMPTY_LOG, [{ kind: 'http', method: 'X', place: 'external', where: 'x', name: 'x', url: one(command).url, startedAt: 0, command: netText(command) }]).log.calls[0] as NetCall
+
+describe('tools with a service of their own', () => {
+  test('package managers name their registry and what is asked', async () => {
+    expect(row('npm install zod')).toEqual(['NPM', 'npm registry', 'install zod'])
+    expect(row('cd app && npm --prefix web ci 2>&1 | tail -3')).toEqual(['NPM', 'npm registry', 'ci'])
+    expect(row('yarn')).toEqual(['YARN', 'npm registry', 'yarn'])
+    expect(row('bun install')).toEqual(['BUN', 'npm registry', 'install'])
+    expect(row('npx create-vite app')).toEqual(['NPX', 'npm registry', 'create-vite app'])
+    expect(row('python3 -m pip install -r requirements.txt')).toEqual(['PIP', 'PyPI', 'install'])
+    expect(row('uv pip install httpx')).toEqual(['UV', 'PyPI', 'pip install httpx'])
+    expect(row('cargo add serde')).toEqual(['CARGO', 'crates.io', 'add serde'])
+    expect(row('brew install jq')).toEqual(['BREW', 'Homebrew', 'install jq'])
+  })
+
+  test('a command that may stay on this machine is not claimed', async () => {
+    for (const local of [
+      'npm test', 'npm run build', 'npx eslint .', 'npm install --offline', 'yarn --version', 'npm install --help', 'pip list', 'pip install --no-index x', 'cargo build', 'go build ./...', 'go install .',
+      'docker ps', 'docker run redis', 'docker compose up -d', 'kubectl config get-contexts', 'kubectl version --client', 'aws configure', 'aws s3 help', 'gcloud config list', 'terraform fmt', 'vercel dev --help', 'vercel --version',
+      'wrangler dev', 'wrangler d1 execute db --command "select 1"', 'supabase start', 'psql -c "select 1"', 'psql -h /tmp', 'rsync -a ./a:b ./c', 'scp a b', 'nc -l 8080', 'claude --version', 'echo npm install', 'ssh',
+    ]) expect([local, all(local)]).toEqual([local, []])
+  })
+
+  test('containers and clusters say which registry or service', async () => {
+    expect(row('docker pull redis:7')).toEqual(['DOCKER', 'Docker Hub', 'pull redis:7'])
+    expect(row('docker pull ghcr.io/acme/app:1')).toEqual(['DOCKER', 'ghcr.io', 'pull ghcr.io/acme/app:1'])
+    expect(row('docker compose -f a.yml pull')).toEqual(['DOCKER', 'image registry', 'compose pull'])
+    expect(row('kubectl -n prod get pods')).toEqual(['KUBE', 'kubernetes', 'get pods'])
+    expect(one('kubectl get pods').service?.place).toBe('unknown')
+    expect(row('aws --profile dev s3 cp a s3://bucket/b')).toEqual(['AWS', 'aws s3', 's3 cp a s3://bucket/b'])
+    expect(row('wrangler d1 execute db --remote --command "select 1"')).toEqual(['WRANGLER', 'Cloudflare', 'd1 execute db'])
+  })
+
+  test('remote shells and copies name the host, never the user', async () => {
+    expect(row('ssh -i key -p 2222 me@build.example.com "ls -la"')).toEqual(['SSH', 'build.example.com:2222', 'ls -la'])
+    expect(row('rsync -az dist/ me@web.example.com:/srv/app')).toEqual(['RSYNC', 'web.example.com', 'to /srv/app'])
+    expect(row('scp web.example.com:/var/log/a.log .')).toEqual(['SCP', 'web.example.com', 'from /var/log/a.log'])
+    expect(one('ssh 192.168.1.4 uptime').service?.place).toBe('local')
+    expect(one('ssh $HOST uptime').service?.place).toBe('unknown')
+  })
+
+  test('databases name host and port', async () => {
+    expect(row('psql -h db.internal -c "select 1"')).toEqual(['PSQL', 'db.internal:5432', 'select 1'])
+    expect(row('psql postgres://me:pw@localhost:5433/app')).toEqual(['PSQL', 'local :5433', 'psql'])
+    expect(row('redis-cli ping')).toEqual(['REDIS-CLI', 'local :6379', 'redis-cli'])
+    expect(row('mysql -h 10.0.0.2 -P 3307 -e "show tables"')).toEqual(['MYSQL', '10.0.0.2:3307', 'show tables'])
+  })
+})
+
+describe('their secrets', () => {
+  test('passwords and tokens in options and addresses are masked', async () => {
+    for (const command of [
+      'docker login -u me -p dummy-pass-1 ghcr.io', 'mysql -h db.example.com -pdummy-pass-1 -e "select 1"', 'redis-cli -h cache.example.com -a dummy-pass-1 ping',
+      'vercel deploy --token dummy-pass-1', 'fly deploy --access-token=dummy-pass-1', 'psql postgres://me:dummy-pass-1@db.example.com/app', 'PGPASSWORD=dummy-pass-1 psql -h db.example.com',
+    ]) expect(maskCallText(callFor(command), command)).not.toContain('dummy-pass-1')
+  })
+
+  test('a command that prints a credential hides its output', async () => {
+    for (const command of [
+      'aws secretsmanager get-secret-value --secret-id app', 'aws --region eu-west-1 ecr get-login-password', 'gcloud auth print-access-token', 'gcloud secrets versions access latest --secret=app',
+      'kubectl -n prod get secret app -o yaml', 'npm token create', 'heroku config -a app',
+    ]) expect([command, printsSecret(callFor(command))]).toEqual([command, true])
+    // Kept in a variable, it is not printed.
+    expect(printsSecret(callFor('T=$(gcloud auth print-access-token)'))).toBe(false)
+    expect(printsSecret(callFor('kubectl get pods'))).toBe(false)
+  })
+})

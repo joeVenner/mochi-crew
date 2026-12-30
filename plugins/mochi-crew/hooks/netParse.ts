@@ -1,6 +1,7 @@
 import type { NetPlace } from '../types'
 import type { ShellPart } from './netShell'
 import { QUOTED, shellParts } from './netShell'
+import { NAMES_TOOL, toolCall } from './netTools'
 
 /** One HTTP request as a command spells it; nothing here comes from the network. */
 export type HttpRequest = {
@@ -9,6 +10,8 @@ export type HttpRequest = {
   readonly url: string
   /** What the list shows in place of the path, for a tool that says a command and not an address. */
   readonly label?: string
+  /** Who a tool talks to, for one that names a service and not an address. */
+  readonly service?: { readonly name: string; readonly place: NetPlace }
   /** Values its options show to be secret, so they are hidden wherever the call is shown. */
   readonly secrets?: readonly string[]
   /** What it prints is itself a secret, with no name beside it to tell. */
@@ -343,6 +346,18 @@ const scriptRequests = (program: string, words: readonly string[], stdin: string
   return first === undefined ? [] : [plain(program, 'SCRIPT', first, shared, { body: urls.length > 1 ? urls.join('\n') : null })]
 }
 
+/** A tool that talks to a service of its own: npm, docker, ssh and the like. */
+const toolRequests = (program: string, words: readonly string[], shared: Shared): readonly HttpRequest[] => {
+  const { args, file } = withoutRedirects(words)
+  const call = toolCall(program, args)
+  if (call === null) return []
+  const isSecretPrinted = call.isSecretPrinted && (!shared.isCaptured || shared.isPiped === true)
+  return [plain(program, call.method, call.url, shared, {
+    label: call.label, service: { name: call.service, place: call.place }, outFile: file,
+    ...(call.secrets.length === 0 ? {} : { secrets: call.secrets }), ...(isSecretPrinted ? { isSecretPrinted } : {}),
+  })]
+}
+
 const requestsIn = ({ words, stdin, isLoop, isCaptured, isPiped, isBackground }: ShellPart): readonly HttpRequest[] => {
   const [path = '', ...args] = words
   const program = path.split('/').pop() ?? ''
@@ -353,7 +368,10 @@ const requestsIn = ({ words, stdin, isLoop, isCaptured, isPiped, isBackground }:
   if (program === 'gh') return ghRequests(args, shared)
   if (program === 'az') return azRequests(args, shared)
   if (program === 'git') return gitRequests(args, shared)
-  return SCRIPT_RUNNER.test(program) ? scriptRequests(program, args, stdin, shared) : []
+  if (args[0] === '-m' && args[1] === 'pip') return toolRequests('pip', args.slice(2), shared)
+  // `bun` both runs scripts and installs packages.
+  const scripted = SCRIPT_RUNNER.test(program) ? scriptRequests(program, args, stdin, shared) : []
+  return scripted.length > 0 ? scripted : toolRequests(program, args, shared)
 }
 
 /** Commands that print nothing when they work, and the words a loop is made of. */
@@ -362,7 +380,7 @@ const SILENT: ReadonlySet<string> = new Set(['cd', 'sleep', 'true', ':', 'set', 
 /** Reads the requests a shell command makes, without running anything. */
 export const parseCommand = (command: string): ParsedCommand => {
   // Most commands make no request; this look costs next to nothing.
-  if (!/\b(?:curl|wget|https?|xh|gh|az)\b/.test(command) && !(/\bgit\b/.test(command) && /\b(?:push|fetch|pull|clone|ls-remote)\b/.test(command))) return { requests: [], isOutputOwn: false, partCount: 0 }
+  if (!/\b(?:curl|wget|https?|xh|gh|az)\b/.test(command) && !NAMES_TOOL.test(command) && !(/\bgit\b/.test(command) && /\b(?:push|fetch|pull|clone|ls-remote)\b/.test(command))) return { requests: [], isOutputOwn: false, partCount: 0 }
   const parts = shellParts(command)
   const read = parts.map(part => ({ part, requests: requestsIn(part) }))
   const isEchoOwn = ({ words }: ShellPart): boolean => words[0] === 'echo' && words.slice(1).join('').trim() === ''

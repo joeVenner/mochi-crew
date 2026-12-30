@@ -170,7 +170,7 @@ const modelFacts = (call: NetCall): readonly string[] => {
 }
 
 const factsOf = (call: NetCall, now: number): readonly string[] => [
-  ...(call.kind === 'model' ? [] : [`url: ${call.url}`]),
+  ...(call.kind === 'model' || call.url === '' ? [] : [`url: ${call.url}`]),
   `status: ${call.statuses.length > 0 ? call.statuses.map(status => (status === 0 ? 'no answer' : String(status))).join(', ') : call.outcome === 'done' ? 'not shown by the command' : call.outcome}`,
   `time: ${call.endedAt === null ? 'so far ' : call.isTimeOwn ? '' : 'at most '}${formatMs((call.endedAt ?? now) - call.startedAt)}`,
   ...(call.responseBody === null ? [] : [`size: ${formatBytes(call.responseBody.length)}`]),
