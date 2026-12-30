@@ -214,14 +214,14 @@ export const detailLines = (call: NetCall, isRaw: boolean, width: number, now: n
   const reply = isModel ? 'reply' : isCommand ? 'output' : 'response'
   const sections: readonly Section[] = [
     { title: isModel ? `model · ${shortModel(call.model?.model ?? '')}` : isCommand ? 'command' : `${call.method} · ${call.where}`, text: factsOf(call, now).join('\n') },
-    ...(isCommand ? bodySection('what ran', call.command ?? null) : []),
+    // Before the output, which may run on for pages.
+    ...bodySection(isCommand ? 'what ran' : 'command', call.command ?? null),
     ...(call.requestHeaders.length === 0 ? [] : [{ title: 'request headers', text: headersText(call, call.requestHeaders, isRaw) }]),
     ...bodySection(isModel ? 'messages sent' : 'request', call.requestBody),
     ...(call.responseHeaders.length === 0 ? [] : [{ title: 'response headers', text: headersText(call, call.responseHeaders, isRaw) }]),
     ...(!isRaw && call.responseBody !== null && printsSecret(call)
       ? [{ title: reply, text: 'This command prints a secret, so its output is hidden. Press m to show it.' }]
       : bodySection(reply, call.responseBody)),
-    ...(isCommand ? [] : bodySection('command', call.command ?? null)),
   ]
   return sections.flatMap(({ title, text, cutFrom }, section): readonly NetRow[] => [
     { key: `s${section}`, cells: [{ text: safeText(readable(call, title, isRaw)), tone: 'accent' }] },

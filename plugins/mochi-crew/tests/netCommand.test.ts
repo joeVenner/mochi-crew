@@ -37,6 +37,17 @@ describe('a shell command in the net tab', () => {
     }
   })
 
+  test('opened, what ran comes before a long output, for a request read from a command too', async () => {
+    const output = Array.from({ length: 80 }, (_, line) => `ref ${line}`).join('\n')
+    const plain = callOf('git remote -v; git ls-remote origin', output)
+    for (const call of [plain, { ...plain, kind: 'http' as const, method: 'GIT', where: 'origin', url: 'origin/ls-remote' }]) {
+      const lines = detailLines(call, false, 80, 1).map(({ cells }) => cells.map(({ text }) => text).join(''))
+      const at = lines.indexOf('git remote -v; git ls-remote origin')
+      expect(at).toBeGreaterThan(0)
+      expect(at).toBeLessThan(lines.indexOf('ref 0'))
+    }
+  })
+
   test('its row starts at what it does, on one line', async () => {
     expect(rowOf('cd /Users/me/a/long/path; git log -10\ngit status')).toContain('shell  ')
     expect(rowOf('cd /Users/me/a/long/path; git log -10\ngit status')).toContain('git log -10 git status')
