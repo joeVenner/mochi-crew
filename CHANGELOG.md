@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-30
+
 ### Changed
 
 - The now and stats tabs are one: what Claude did for your last message, how much of the chat's memory
