@@ -325,7 +325,7 @@ describe('fair xp', () => {
     await xpIs($, 53)
 
     // The repeated completion counted the turn once in the journal too.
-    expect((await $.command.run(mascotCommand('journal'))).text).toContain('Turns      1 (1 shipped) ·')
+    await journalShows($, 'Turns      1 (1 shipped) ·')
 
     // A new turn starts a fresh ledger: the same file is new work again.
     await $.turn.start({ text: 'more', turnId: 't2' })

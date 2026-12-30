@@ -29,6 +29,7 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Fixed
 
+- A test run that ends just as the turn does no longer pays its XP twice.
 - The net tab now lists `az` commands, such as opening or completing an Azure DevOps pull request, and
   git's push, fetch, pull, clone and ls-remote. It also finds calls inside a shell function.
 - Passwords and keys in `az` commands are masked, and the output of one that prints a secret is hidden

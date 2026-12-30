@@ -169,7 +169,8 @@ export const settleTurn = (ledger: TurnLedger, turnId: string, outcome: TurnOutc
   if (ledger.turnId === turnId || ledger.turnId === undefined) {
     const { previous } = ledger
     return {
-      ledger: { ...FRESH_LEDGER, settledTurnId: turnId, ...(previous === undefined ? {} : { previous }) },
+      // A test run scored just after its turn settled is not a first one again.
+      ledger: { ...FRESH_LEDGER, hasGreenTests: ledger.hasGreenTests, settledTurnId: turnId, ...(previous === undefined ? {} : { previous }) },
       bonus: shippedBonus(ledger, outcome),
     }
   }
