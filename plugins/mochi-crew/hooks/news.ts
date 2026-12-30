@@ -26,14 +26,19 @@ const SEEN_KEY = 'newsSeen'
 const CHANGELOG_URL = 'https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md'
 const FETCH_TIMEOUT_MS = 15_000
 const MODEL_TIMEOUT_MS = 60_000
+const RETRY_MS = 15_000
 /** Releases one press of "earlier" adds. */
 const EARLIER_STEP = 5
 
 type News = { readonly releases: readonly Release[]; readonly running: string; readonly seen: string | null; readonly platform: string }
 let news: Asked<News> | undefined
 const docsByEntry = new Map<string, Asked<DocsSection | null>>()
+const searches = new Map<string, Promise<DocsSection | null>>()
+/** Entries explained while the docs were out of reach, which may be explained again. */
+const undocumented = new Set<string>()
 /** Explanations by entry, and summaries by what they were made from. */
 const replies = new Map<string, Asked<string>>()
+let retryAt = 0
 let drawn = { lines: 0, page: 1 }
 
 function logDebug($: EngineInterface, what: string, error: unknown): void {
@@ -71,9 +76,11 @@ async function newsFrom($: EngineInterface, text: string): Promise<News> {
 
 const MISSING = 'Claude Code has not saved its changelog here yet. Press g to get it from GitHub.'
 
-/** Reads the changelog off the drawing's path, once. */
-function load($: EngineInterface): void {
-  if (news !== undefined) return
+/** Reads the changelog off the drawing's path, until it has it. */
+function load($: EngineInterface, now: number): void {
+  // One that was missing may have been saved since.
+  if (news !== undefined && !(news.state === 'failed' && now >= retryAt)) return
+  retryAt = now + RETRY_MS
   news = { state: 'loading' }
   void changelogPath($).then(path => $.fs.read(path)).then(text => newsFrom($, text))
     .then(value => { news = { state: 'ready', value } })
@@ -154,10 +161,7 @@ export async function markNewsRead($: EngineInterface): Promise<string> {
   return `Read up to ${newest}. This tab now waits for what comes next.`
 }
 
-/** The docs section closest to an entry, asked for once; a failure may be asked for again. */
-async function docsFor($: EngineInterface, entry: NewsEntry): Promise<DocsSection | null> {
-  const known = docsByEntry.get(entry.id)
-  if (known?.state === 'ready') return known.value
+async function searchDocs($: EngineInterface, entry: NewsEntry): Promise<DocsSection | null> {
   docsByEntry.set(entry.id, { state: 'loading' })
   bump($)
   try {
@@ -171,8 +175,19 @@ async function docsFor($: EngineInterface, entry: NewsEntry): Promise<DocsSectio
     docsByEntry.set(entry.id, { state: 'failed', why: 'The docs could not be reached. Close this and open it again to retry.' })
     return null
   } finally {
+    searches.delete(entry.id)
     bump($)
   }
+}
+
+/** The docs section closest to an entry, asked for once; a failure may be asked for again. */
+async function docsFor($: EngineInterface, entry: NewsEntry): Promise<DocsSection | null> {
+  const known = docsByEntry.get(entry.id)
+  if (known?.state === 'ready') return known.value
+  // Opening and explaining at once share one search.
+  const search = searches.get(entry.id) ?? searchDocs($, entry)
+  searches.set(entry.id, search)
+  return search
 }
 
 /** Opens an entry and looks it up in the docs, or goes back to the list; without an id, the picked one. */
@@ -188,14 +203,14 @@ export async function openNews($: EngineInterface, id?: string): Promise<null> {
   const entry = id === undefined ? picked : entries.find(one => one.id === id)
   if (entry === undefined) return null
   await update($, newsView, (now): NewsView => ({ ...now, screen: 'entry', selected: entry.id, line: 0 }))
-  if (docsByEntry.get(entry.id)?.state !== 'loading') void docsFor($, entry)
+  void docsFor($, entry)
   return null
 }
 
 /** Asks the model once for `key`; what it answered is kept while Claude Code runs. */
 async function ask($: EngineInterface, key: string, model: string, promptFor: () => NewsPrompt | Promise<NewsPrompt>): Promise<void> {
   const known = replies.get(key)?.state
-  if (known === 'loading' || known === 'ready') return
+  if (known === 'loading' || (known === 'ready' && !undocumented.has(key))) return
   replies.set(key, { state: 'loading' })
   bump($)
   try {
@@ -217,7 +232,12 @@ export async function explainNews($: EngineInterface, model: string): Promise<nu
   const { picked } = await readShown($, value)
   if (picked === undefined) return null
   await update($, newsView, (view): NewsView => ({ ...view, screen: 'entry', selected: picked.id, line: 0 }))
-  void ask($, picked.id, model, async () => explainPrompt(picked, await docsFor($, picked)))
+  void ask($, picked.id, model, async () => {
+    const docs = await docsFor($, picked)
+    if (docsByEntry.get(picked.id)?.state === 'failed') undocumented.add(picked.id)
+    else undocumented.delete(picked.id)
+    return explainPrompt(picked, docs)
+  })
   return null
 }
 
@@ -245,24 +265,26 @@ export async function tryNews($: EngineInterface): Promise<string | null> {
   return isFilled ? `${command} is in your prompt. Press enter there to run it.` : `Could not reach the prompt. The command is ${command}`
 }
 
-export type NewsKeys = { readonly screen: NewsView['screen']; readonly canTry: boolean; readonly canFetch: boolean; readonly hasEntries: boolean; readonly isMissing: boolean }
+export type NewsKeys = { readonly screen: NewsView['screen']; readonly canTry: boolean; readonly canFetch: boolean; readonly hasEntries: boolean; readonly isMissing: boolean; readonly canSumUp: boolean }
 
 /** What the tab's keys do right now. */
 export async function readNewsKeys($: EngineInterface): Promise<NewsKeys> {
   await read($, newsRevision)
   const value = current()
-  if (value === null) return { screen: 'list', canTry: false, canFetch: news?.state === 'failed', hasEntries: false, isMissing: true }
+  if (value === null) return { screen: 'list', canTry: false, canFetch: news?.state === 'failed', hasEntries: false, isMissing: true, canSumUp: false }
   const { view, entries, picked } = await readShown($, value)
   return {
     screen: view.screen, canTry: view.screen !== 'summary' && picked !== undefined && commandOf(picked) !== null,
     canFetch: view.screen === 'list' && isBehind(value), hasEntries: entries.length > 0, isMissing: false,
+    // Offered again on its own screen only when it failed.
+    canSumUp: entries.length > 0 && (view.screen === 'list' || (view.screen === 'summary' && replies.get(summaryId(entries))?.state === 'failed')),
   }
 }
 
 /** The tab's lines in `columns` by `budget`. */
-export async function readNewsRows($: EngineInterface, columns: number, budget: number, model: string): Promise<readonly NewsRow[]> {
+export async function readNewsRows($: EngineInterface, columns: number, budget: number, model: string, now: number): Promise<readonly NewsRow[]> {
   await read($, newsRevision)
-  load($)
+  load($, now)
   const value = current()
   if (value === null) return [{ key: 'news-state', cells: [{ text: news?.state === 'failed' ? news.why : 'Reading the changelog…', tone: 'dim' }] }]
   const { view, releases, entries, picked } = await readShown($, value)

@@ -30,8 +30,8 @@ describe('reading the changelog', () => {
   })
 
   test('other apps, systems, providers and admin settings are not for this setup', async () => {
-    for (const text of ['[VSCode] Added a', 'Windows: Added a', '[Linux] Added a', 'Added a on Bedrock', 'Added the managed setting `x`', 'Added `OTEL_LOG_X`']) expect([text, isForYou(entry(text), MAC)]).toEqual([text, false])
-    for (const text of ['Added a', '[macOS] Added a', 'Added a, except on Bedrock', 'Mods: Added a']) expect([text, isForYou(entry(text), MAC)]).toEqual([text, true])
+    for (const text of ['[VSCode] Added a', 'Windows: Added a', '[Linux] Added a', 'Added a on Bedrock', 'Added the managed setting `x`', 'Added `OTEL_LOG_X`', 'Added a (`/fast`) on Google Cloud, except in Claude Desktop', 'Changed animations to hold still on Linux when asked', 'Changed a in Claude Desktop on third-party providers', 'Changed suggestions in cloud sessions, the desktop app and VS Code']) expect([text, isForYou(entry(text), MAC)]).toEqual([text, false])
+    for (const text of ['Added a', '[macOS] Added a', 'Added a, except on Bedrock', 'Mods: Added a', 'Added Shift+Up to set effort; not on Claude apps gateway or with telemetry off', 'Changed saved picks to move (on Enterprise, once an admin allows it)', 'Added sending files. On Team and Enterprise, an owner turns it on', 'Added a on macOS and Linux', 'Added a, except on third-party providers', 'Changed new sessions, in the terminal and in VS Code']) expect([text, isForYou(entry(text), MAC)]).toEqual([text, true])
     expect(isForYou(entry('Windows: Added a'), { platform: 'windows', provider: 'bedrock' })).toBe(true)
     expect(isForYou(entry('Added a on Bedrock'), { platform: 'macos', provider: 'bedrock' })).toBe(true)
   })
@@ -46,8 +46,8 @@ describe('reading the changelog', () => {
   })
 
   test('a command is read without its placeholders; a path or a removed one is none', async () => {
-    const commands = ['Added `/code-review --stack <base>`', 'Added `/effort`', 'Fixed `/v1/messages`', 'Removed `/old`', 'Added `/a; rm -rf ~`', 'Added a thing'].map(text => commandOf(entry(text)))
-    expect(commands).toEqual(['/code-review --stack', '/effort', null, null, null, null])
+    const commands = ['Added `/code-review --stack <base>`', 'Added `/effort`', 'Fixed `/v1/messages`', 'Removed `/old`', 'Added `/a; rm -rf ~`', 'Added a thing', 'Changed `/release-notes` to `/changelog`', 'Changed plugins to load on their own, instead of on `/reload-plugins`'].map(text => commandOf(entry(text)))
+    expect(commands).toEqual(['/code-review --stack', '/effort', null, null, null, null, '/changelog', null])
   })
 })
 
@@ -65,6 +65,18 @@ describe('docs and prompts', () => {
     expect(docsQuery(one)).toBe('/code-review --stack to review a stack')
     expect(docsUrl(one).startsWith('https://code.claude.com/docs/.well-known/search?q=%2Fcode-review')).toBe(true)
     expect(docsQuery(entry(`Added ${'word '.repeat(200)}`)).length).toBeLessThanOrEqual(200)
+  })
+
+  test('broken text from outside is read in no time', async () => {
+    const started = Date.now()
+    for (const piece of ['![', '[', '\n', '(', '`A', '<A']) {
+      const long = piece.repeat(100_000)
+      parseDocs(`## A\n\nSource: https://code.claude.com/docs/en/a\n\n${long}`)
+      plainReply(long)
+      const releases = parseChangelog(`## 2.0.0\n\n- Added ${long.replace(/\n/g, ' ')}\n`)
+      for (const one of entriesFor(releases, 'highlights', MAC)) docsQuery(one)
+    }
+    expect(Date.now() - started).toBeLessThan(2_000)
   })
 
   test('prompts hold the entry and its docs, and a long list is cut', async () => {

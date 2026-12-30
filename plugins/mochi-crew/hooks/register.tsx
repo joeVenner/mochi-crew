@@ -3082,7 +3082,7 @@ export const register: Register = (on, options) => {
         ...(newsKeys.screen === 'summary' ? [] : [{ key: 'news-explain', hotkey: 'e', label: 'explain', onPress: press(() => explainNews($, tutorConfig.model)) }]),
         ...(newsKeys.canTry ? [{ key: 'news-try', hotkey: 't', label: 'try', onPress: press(() => tryNews($)) }] : []),
       ] : []),
-      ...(isNewsList && newsKeys.hasEntries ? [{ key: 'news-summary', hotkey: 's', label: 'sum up', onPress: press(() => summarizeNews($, tutorConfig.model)) }] : []),
+      ...(newsKeys.canSumUp ? [{ key: 'news-summary', hotkey: 's', label: 'sum up', onPress: press(() => summarizeNews($, tutorConfig.model)) }] : []),
       ...(isNewsList && !newsKeys.isMissing ? [
         { key: 'news-filter', hotkey: 'f', label: 'filter', onPress: press(() => stepNewsFilter($)) },
         { key: 'news-earlier', hotkey: 'a', label: 'earlier', onPress: press(() => showEarlier($)) },
@@ -3285,7 +3285,7 @@ export const register: Register = (on, options) => {
         case 'scratch':
           return (await readScratchRows($, inner, budget, now)).map(scratchRow)
         case 'news':
-          return (await readNewsRows($, inner, budget, tutorConfig.model)).map(newsRow)
+          return (await readNewsRows($, inner, budget, tutorConfig.model, now)).map(newsRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.

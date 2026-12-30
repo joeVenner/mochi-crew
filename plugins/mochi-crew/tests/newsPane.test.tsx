@@ -118,11 +118,23 @@ describe('the news tab', () => {
     host.answer = null
     const ui = await openTab($)
     expect(await press(ui, 'news-summary')).toContain('gave no answer')
-    await press(ui, 'news-open')
+    // Its own key is still there to ask again.
     host.answer = 'Stacks: review them all. (2.1.11)'
     expect(await press(ui, 'news-summary')).toContain('Stacks: review them all.')
     expect(host.asked).toHaveLength(2)
     expect(host.fetched).toEqual([])
+    await ui.unmount()
+  })
+
+  test('an explanation made without the docs may be asked for again once they are back', async ($, on) => {
+    const host = machine(on, '2.1.9')
+    host.isOffline = true
+    const ui = await openTab($)
+    await press(ui, 'news-explain')
+    host.isOffline = false
+    await press(ui, 'news-explain')
+    await press(ui, 'news-explain')
+    expect(host.asked.map(one => one.includes('It reviews each branch.'))).toEqual([false, true])
     await ui.unmount()
   })
 
@@ -175,6 +187,19 @@ describe('the news tab', () => {
     const ui = await openTab($)
     await host.clock.advance(200)
     expect(await textOf(ui)).toContain('Press g to get it from GitHub')
+    await ui.unmount()
+  })
+
+  test('a changelog saved later is found without a key', async ($, on) => {
+    const host = machine(on)
+    host.file = null
+    const ui = await openTab($)
+    host.file = CHANGELOG
+    await host.clock.advance(20_000)
+    await ui.press({ key: 'tab-net' })
+    await ui.press({ key: 'tab-news' })
+    await settle()
+    expect(await textOf(ui)).toContain('/code-review --stack')
     await ui.unmount()
   })
 

@@ -732,7 +732,7 @@ Commands:
   Code's own children, once per session for all to find Claude Code itself, and `nettop` is asked only
   about the command's processes. Commands are not changed, and what is seen stays in memory with the
   other calls. Press `w` to turn it off.
-- **The news tab goes out only when you press a key.** `o` and `e` search the docs at
+- **The news tab goes out only when you ask.** `o`, a click on a change, and `e` search the docs at
   `code.claude.com` with the change's own words, `g` gets the changelog from GitHub, and `e` and `s` ask
   your tutor model through your own Claude account. Only public changelog and docs text is sent, never
   anything of your project. Only the version you read up to is saved.

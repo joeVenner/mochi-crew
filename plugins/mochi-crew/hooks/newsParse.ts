@@ -35,7 +35,11 @@ export const idOf = (version: string, text: string): string => `${version}:${has
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
-const entryOf = (version: string, text: string): NewsEntry => {
+/** Longer than any line so far; a broken file must not slow the sorting down. */
+const MAX_ENTRY = 2_000
+
+const entryOf = (version: string, line: string): NewsEntry => {
+  const text = line.slice(0, MAX_ENTRY)
   const areaMatch = AREA.exec(text)
   const area = areaMatch?.[1] ?? areaMatch?.[2] ?? null
   const rest = text.slice(areaMatch?.[0].length ?? 0)
@@ -88,9 +92,18 @@ const SYSTEMS: Readonly<Record<string, RegExp>> = {
 const ANY_SYSTEM = /^(?:macos|mac|linux|wsl|windows)\b/i
 /** Apps and services other than Claude Code in a terminal. */
 const OTHER_APP = /^(?:vs ?code|jetbrains|claude code on the web|cloud|remote control|claude tag|slack|self-hosted|code review|claude approvals|gateway|claude apps gateway|desktop|claude desktop|mobile|ios|android|agent sdk|sdk|github action)/i
-const PROVIDERS: Readonly<Record<string, RegExp>> = { bedrock: /bedrock/i, vertex: /vertex|google cloud/i, foundry: /foundry/i, gateway: /gateway/i }
-const ANY_PROVIDER = /\bbedrock\b|\bvertex\b|\bfoundry\b|google cloud|apps gateway/i
-const ORGANIZATION = /\bmanaged (?:setting|policy|hook)|\benterprise\b|\bfor admins\b|\borganizations? can\b|\bforce(?:Login|Remote)|\bOTEL_|\btelemetry\b/i
+const PROVIDERS: Readonly<Record<string, RegExp>> = { bedrock: /bedrock|third-party/i, vertex: /vertex|google cloud|third-party/i, foundry: /foundry|third-party/i, 'anthropic-aws': /platform on aws/i, gateway: /gateway/i }
+const ANY_PROVIDER = /\bbedrock\b|\bvertex\b|\bfoundry\b|google cloud|platform on aws|apps gateway|third-party providers/i
+const ORGANIZATION = /\bmanaged\b[^,]{0,20}\b(?:settings?|policy|hook)\b|\benterprise\b|\bfor admins\b|\borganizations? can\b|\bforce(?:Login|Remote)|\bOTEL_|\b(?:open)?telemetry\b|\bbeta tracing\b/i
+const ON_SYSTEM = /\bon (?:macos|linux|wsl|windows)\b/i
+const IN_OTHER_APP = /\bin (?:cloud sessions|remote control|claude desktop|the desktop app|vs code)\b/i
+const IN_TERMINAL = /\bterminal\b|\bclaude -p\b/i
+const SYSTEM_NAMES: Readonly<Record<string, RegExp>> = { macos: /\bmacos\b/i, linux: /\blinux\b/i, wsl: /\b(?:linux|wsl)\b/i, windows: /\bwindows\b/i }
+
+/** What an entry is about: its first sentence, less its asides and the cases it leaves out. */
+const gistOf = (text: string): string => (text.split(/;\s|\.\s/)[0] ?? '')
+  .replace(/\([^)]*\)/g, '')
+  .replace(/,?\s\b(?:except|unless|but not|not on|other than)\b[^,]*(?:,|$)/gi, ' ')
 
 /** Whether an entry concerns someone who runs Claude Code in a terminal on this system and provider. */
 export const isForYou = ({ area, text }: NewsEntry, { platform, provider }: NewsSetup): boolean => {
@@ -98,14 +111,22 @@ export const isForYou = ({ area, text }: NewsEntry, { platform, provider }: News
     if (OTHER_APP.test(area)) return false
     if (ANY_SYSTEM.test(area) && SYSTEMS[platform]?.test(area) !== true) return false
   }
-  if (ORGANIZATION.test(text)) return false
-  return !ANY_PROVIDER.test(text) || /\bexcept (?:on|in|for)\b/i.test(text) || PROVIDERS[provider]?.test(text) === true
+  const gist = gistOf(text)
+  if (ORGANIZATION.test(gist)) return false
+  if (ON_SYSTEM.test(gist) && SYSTEM_NAMES[platform]?.test(gist) !== true) return false
+  if (IN_OTHER_APP.test(gist) && !IN_TERMINAL.test(gist)) return false
+  return !ANY_PROVIDER.test(gist) || PROVIDERS[provider]?.test(gist) === true
 }
 
 const COMMAND = /`(\/[a-z][\w-]*(?::[\w-]+)?(?=[ `])(?: (?:--?[a-z][\w-]*|[a-z][\w-]*)(?=[ `]))*)/
 
 /** The slash command an entry is about, ready for the prompt box, or null. What stands for a value is left out. */
-export const commandOf = ({ kind, title }: NewsEntry): string | null => (kind === 'removed' ? null : COMMAND.exec(title)?.[1] ?? null)
+export const commandOf = ({ kind, title }: NewsEntry): string | null => {
+  if (kind === 'removed') return null
+  // Of a renamed command the new name; and never the one a change makes needless.
+  const current = title.replace(/^`\/[^`]+` to (?=`\/)/, '').split(/\b(?:instead of|rather than|without|no longer)\b/)[0] ?? ''
+  return COMMAND.exec(current)?.[1] ?? null
+}
 
 const TYPED = /`(?:\/[a-z][^`]*|--?[a-z][^`]*|claude [^`]+|[A-Z][A-Z0-9_]{5,}[^`]*|[a-z]\w*(?:\.\w+)+)`|\b(?:Shift|Ctrl|Alt|Option|Cmd)\+/i
 const KEYS = /\b(?:Shift|Ctrl|Alt|Option|Cmd)\+/i
@@ -130,6 +151,9 @@ export type DocsSection = { readonly title: string; readonly url: string; readon
 const DOCS_HOST = 'https://code.claude.com/docs/'
 const MAX_QUERY = 200
 const MAX_SECTION = 4_000
+/** Of text from outside, read at most this much before it is made plain. */
+const MAX_RAW = 8_000
+const MAX_ANSWER = 200_000
 
 /** What to ask the documentation for: the names an entry gives, then its words. */
 export const docsQuery = ({ title }: NewsEntry): string => {
@@ -139,7 +163,7 @@ export const docsQuery = ({ title }: NewsEntry): string => {
 export const docsUrl = (entry: NewsEntry): string => `${DOCS_HOST}.well-known/search?q=${encodeURIComponent(docsQuery(entry))}`
 
 /** Markdown as plain lines: links keep their words, and page components go. */
-const plainMarkdown = (text: string): string => text
+const plainMarkdown = (text: string): string => text.slice(0, MAX_RAW)
   .replace(/\r/g, '')
   .replace(/^(```\w*).*$/gm, '$1')
   .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -155,7 +179,7 @@ const REPEATS = /\/(?:changelog|whats-new)\b/
 
 /** The best section a documentation search answered with, or null when nothing fits. */
 export const parseDocs = (text: string): DocsSection | null => {
-  for (const part of text.replace(/\r/g, '').split(/^(?=## [^\n]+\n+Source: )/m)) {
+  for (const part of text.slice(0, MAX_ANSWER).replace(/\r/g, '').split(/^(?=## [^\n]+\n+Source: )/m)) {
     const match = /^## ([^\n]+)\n+Source: (\S+)\n(?:(?:Path|Score): [^\n]*\n)*([\s\S]*)$/.exec(part)
     const [, heading = '', url = '', body = ''] = match ?? []
     if (!url.startsWith(DOCS_HOST) || REPEATS.test(url)) continue
@@ -179,8 +203,9 @@ export type NewsPrompt = { readonly system: string; readonly prompt: string; rea
 export const explainPrompt = (entry: NewsEntry, docs: DocsSection | null): NewsPrompt => ({
   system: RULES,
   maxTokens: 500,
-  prompt: `<changelog version="${entry.version}">\n${entry.text}\n</changelog>\n${docs === null ? 'No documentation was found for it.' : `<documentation title="${docs.title}">\n${docs.text}\n</documentation>\nThe documentation is the closest section a search found. Leave it aside if it is about something else.`}
+  prompt: `<changelog version="${entry.version}">\n${entry.text}\n</changelog>\n${docs === null ? 'No documentation was found for it.' : `<documentation title="${docs.title}">\n${docs.text}\n</documentation>\nThe documentation is only background: the closest section a search found, which may be about older or neighboring features. Leave aside what is not about the change.`}
 
+Explain the change in the changelog and nothing else: every paragraph is about what that line says is new or different.
 Answer in three short paragraphs of one to three sentences each, starting with these exact words:
 What it is:
 When it helps:
