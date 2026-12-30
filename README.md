@@ -108,7 +108,7 @@ whose turn it is.
 
 ```
 ▍ Your turn · took 42s  “Tests pass.”
-1: now  2: stats  3: files  4: mochi  5: net  6: scratch
+1: now  2: stats  3: files  4: mochi  5: net  6: scratch  7: news
 ──────────────────────────────────────
 ```
 
@@ -233,6 +233,28 @@ also used
 
 The list is this session's scratchpad. `also used` holds other paths under `/tmp` and `/var/folders`
 that a tool call named and that were there once it had run.
+
+**`7` news**: what changed in Claude Code since you last read it, sorted for you.
+
+```
+news    2.1.348 → 2.1.358 · 101 highlights · 500 not shown
+› new      /code-review --stack to review a branch and those it is stacked on…   2.1.352
+  new      Keys to select text and open links in fullscreen mode                 2.1.348
+  changed  /rewind to keep the current permission mode                           2.1.354
+```
+
+Highlights are additions, changes and removals for Claude Code in a terminal, on your system and
+provider, with commands and keys first. The rest is counted and one press of `f` away. The list comes
+from the changelog Claude Code keeps on disk, so opening the tab sends nothing.
+
+- `o` opens a change, with the closest section of the Claude Code docs.
+- `e` has the model say what it is, when it helps and how to try it, from that section.
+- `s` sums up the list in a few themes.
+- `t` puts the change's command in your prompt. You decide whether to send it, and a draft is kept.
+- `r` marks all of it as read, so the tab next shows only what came after. Until you do that the
+  first time, it shows the last three releases; `a` goes further back.
+
+Models can get a new feature wrong, so the changelog's own words always stand above the explanation.
 
 In a short pane the scene shrinks, then steps aside, and each tab drops its least important rows
 first, so the controls never scroll away. Press `v` to choose: sized to the pane, always small, or
@@ -545,7 +567,7 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 
 | Key | Where | Action |
 |---|---|---|
-| `1` to `6` | everywhere | the now, stats, files, mochi, net and scratch tabs |
+| `1` to `7` | everywhere | the now, stats, files, mochi, net, scratch and news tabs |
 | `q` | everywhere | open the Mochi Tutor tab (it never starts a round by itself) |
 | `v` | everywhere (terminal) | scene sized to the pane, always small, or hidden |
 | `t` | files | file tree on or off |
@@ -557,6 +579,14 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 | `j` `k` | scratch | move down or up the list, or turn a page of the file shown |
 | `p` | scratch | show the picked file in the pane, or open and close the picked folder |
 | `o` | scratch (terminal) | open the picked file in your editor, or show the picked folder in Finder |
+| `j` `k` | news | move down or up the list, or turn a page of what is open |
+| `o` | news | open the picked change with its docs, or go back |
+| `e` | news | have the model explain the picked change |
+| `s` | news | have the model sum up the list |
+| `t` | news | put the picked change's command in your prompt, without sending it |
+| `f` `a` | news | highlights, fixes or all; earlier releases |
+| `r` | news | mark everything up to this version as read |
+| `g` | news | get the changelog from GitHub, when the copy on disk is missing or old |
 | `p` | mochi | pet (hearts float up) |
 | `f` | mochi | feed (a fish, caught mid-air) |
 | `d` | mochi | dance |
@@ -599,7 +629,7 @@ Commands:
 /mascot missions               this session's goals and progress
 /mascot achievements           badges earned and how to earn the rest
 /mascot meter                  the session meter in full, with notes for your provider
-/mascot tab <name>             open a tab: now, stats, files, mochi, net or scratch
+/mascot tab <name>             open a tab: now, stats, files, mochi, net, scratch or news
 /mascot scene [auto|small|off] size the scene to the pane, keep it small, or hide it
 /mascot files [on|off]         show or hide the file tree (on by default)
 /mascot tutor                  open the Mochi Tutor tab
@@ -702,6 +732,10 @@ Commands:
   Code's own children, once per session for all to find Claude Code itself, and `nettop` is asked only
   about the command's processes. Commands are not changed, and what is seen stays in memory with the
   other calls. Press `w` to turn it off.
+- **The news tab goes out only when you press a key.** `o` and `e` search the docs at
+  `code.claude.com` with the change's own words, `g` gets the changelog from GitHub, and `e` and `s` ask
+  your tutor model through your own Claude account. Only public changelog and docs text is sent, never
+  anything of your project. Only the version you read up to is saved.
 - **The Scratch tab only looks.** While it is open, it lists the session's scratchpad and the folders
   you opened in it. When a call names another temp path, Mochi checks that it is there. It reads a file only when you preview
   it: up to 64 KB, secrets masked, never one whose name looks secret, and never through a link that
@@ -781,6 +815,7 @@ state and the pane.
 | `mascot.ts` · `redact.ts` | labels, secret masking |
 | `diffView.ts` | the Files tab's diff: paging and heading |
 | `net.ts` · `netShell.ts` · `netParse.ts` · `netTools.ts` · `netWatch.ts` · `netSockets.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, the tools it knows, watching a command's connections, reading `ps` and `nettop`, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
+| `news.ts` · `newsParse.ts` · `newsView.ts` | the news tab: its keys and lookups, reading and sorting the changelog, and the lines drawn from it |
 | `scratch.ts` · `scratchTree.ts` | the Scratch tab: reading temp folders and previews, and the list drawn from them |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |

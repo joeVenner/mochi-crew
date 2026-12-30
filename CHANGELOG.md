@@ -9,6 +9,9 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- A news tab (`7`) that sorts Claude Code's own changelog: what is new for your setup since you last
+  read it, with what you can type first. `o` opens a change with the closest part of the docs, `e` has
+  the model explain it, `s` sums up the list, and `t` puts its command in your prompt without sending.
 - The net tab lists more command line tools: npm, pnpm, yarn, pip, uv, cargo, brew, docker, kubectl,
   helm, aws, gcloud, terraform, wrangler, vercel, ssh, rsync, psql, redis-cli and others, with the
   service each one calls. Their passwords are masked.

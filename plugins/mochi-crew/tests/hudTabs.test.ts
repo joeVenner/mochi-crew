@@ -46,7 +46,7 @@ const mochi = { stats: { xp: 120, edits: 9, combo: 3 }, mood: 10, energy: 80, ba
 
 describe('hud settings', () => {
   test('tabs and scene settings are recognized; anything else is not', async () => {
-    expect(HUD_TABS).toEqual(['now', 'stats', 'files', 'mochi', 'net', 'scratch'])
+    expect(HUD_TABS).toEqual(['now', 'stats', 'files', 'mochi', 'net', 'scratch', 'news'])
     expect(HUD_TABS.every(isHudTab)).toBe(true)
     expect(SCENE_SETTINGS.every(isSceneSetting)).toBe(true)
     for (const value of [undefined, null, 1, '', 'Now', 'toString']) {
