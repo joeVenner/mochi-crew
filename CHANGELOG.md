@@ -9,6 +9,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ### Added
 
+- The net tab lists more command line tools: npm, pnpm, yarn, pip, uv, cargo, brew, docker, kubectl,
+  helm, aws, gcloud, terraform, wrangler, vercel, ssh, rsync, psql, redis-cli and others, with the
+  service each one calls. Their passwords are masked.
+- On macOS the net tab also shows the connections a command opens while it runs, so calls made by
+  scripts and test runs are listed, with address, bytes and a rough time. `w` turns it off.
 - The stats tab says when each plan window resets, what a turn adds to the context and, on per-token
   billing, what a turn costs on average.
 - Stats show the session's commands, failures and passing test runs.

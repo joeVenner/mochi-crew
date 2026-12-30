@@ -194,6 +194,21 @@ it only knows what they say: `–` means the command never showed a status, `<` 
 whole command's, and `×5` that a loop made five calls. A status is never guessed. For a model
 request, Claude Code shares no HTTP status, headers or system prompt.
 
+npm, pip, docker, kubectl, aws, ssh, psql and other tools get a row naming the service and the command,
+when that command surely goes out. For the rest, on macOS, Mochi looks at the connections a command
+opens while it runs, so a script's calls show too:
+
+```
+  –    TCP    104.16.2.34:443   node sync.mjs         1.4M  ~2.1s
+  –    TCP    local :5432       node server.js        20k   ~8.0s
+```
+
+Such a row has the address, bytes and a rough time. It has no URL, status or body, as those are
+encrypted, and no name for the address. Mochi looks several times a second at first and less often
+later, so a call shorter than about a quarter of a second can be missed. Docker's own downloads are
+made by its daemon, outside the command, and with Claude Code's sandbox on, only its local proxy may
+show. `w` turns the looking off.
+
 **`6` scratch**: the temp files and folders Claude works with, newest first.
 
 ```
@@ -528,6 +543,7 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 | `j` `k` | net | move down or up the list, or turn a page of the open call |
 | `o` | net | open the picked call, or go back to the list |
 | `m` | net | show secrets as they are, or mask them again |
+| `w` | net | stop looking at the connections commands open, or start again |
 | `j` `k` | scratch | move down or up the list, or turn a page of the file shown |
 | `p` | scratch | show the picked file in the pane, or open and close the picked folder |
 | `o` | scratch (terminal) | open the picked file in your editor, or show the picked folder in Finder |
@@ -668,7 +684,13 @@ Commands:
   saves a response with `-o`, Mochi reads that file, unless its name looks secret. Secrets are masked
   until you press `m`, and that choice is remembered: the logins, secret headers and secret-named
   variables of a call wherever they show, and what else looks like a secret. The output of an `az`
-  command known to print a secret is hidden whole. Patterns can miss one that looks like ordinary text.
+  command known to print a secret is hidden whole, and so is that of such commands of `aws`, `gcloud`,
+  `kubectl` and other tools. Patterns can miss one that looks like ordinary text.
+- **Looking at connections is local too.** On macOS, while a Bash command runs, Mochi runs `ps` and
+  `nettop`, without root. `ps` lists the ids of all processes; what they run is read only for Claude
+  Code's own children, once per session for all to find Claude Code itself, and `nettop` is asked only
+  about the command's processes. Commands are not changed, and what is seen stays in memory with the
+  other calls. Press `w` to turn it off.
 - **The Scratch tab only looks.** While it is open, it lists the session's scratchpad and the folders
   you opened in it. When a call names another temp path, Mochi checks that it is there. It reads a file only when you preview
   it: up to 64 KB, secrets masked, never one whose name looks secret, and never through a link that
@@ -747,7 +769,7 @@ state and the pane.
 | `hudTabs.ts` · `hudSettings.ts` · `hud.ts` · `charts.ts` · `history.ts` | the HUD's tabs and how the pane is split, saved choices, layout helpers, charts and the turns they draw |
 | `mascot.ts` · `redact.ts` | labels, secret masking |
 | `diffView.ts` | the Files tab's diff: paging and heading |
-| `net.ts` · `netShell.ts` · `netParse.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
+| `net.ts` · `netShell.ts` · `netParse.ts` · `netTools.ts` · `netWatch.ts` · `netSockets.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, the tools it knows, watching a command's connections, reading `ps` and `nettop`, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
 | `scratch.ts` · `scratchTree.ts` | the Scratch tab: reading temp folders and previews, and the list drawn from them |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |
