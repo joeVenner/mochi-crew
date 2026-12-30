@@ -7,6 +7,8 @@ export type ToolCall = {
   readonly service: string
   readonly place: NetPlace
   readonly label: string
+  /** The subcommand, which tells `npm ci` from `npm test` among a command's processes. */
+  readonly verb?: string
   /** The address, when the command names one; else empty. */
   readonly url: string
   readonly secrets: readonly string[]
@@ -50,7 +52,7 @@ const KUBECTL: ServiceTool = {
 }
 const TERRAFORM: ServiceTool = { service: 'terraform providers', method: 'TF', remote: /^(?:init|plan|apply|destroy|refresh|import|login|get)\b/, values: /^-(?:target|var|var-file|out)$/ }
 const FLY: ServiceTool = { service: 'fly.io', remote: /^(?!(?:version|help|settings|completion)\b)\S/, values: /^(?:-[ac]|--(?:app|config|org|region|access-token))$/ }
-const VERCEL: ServiceTool = { service: 'Vercel', remote: /^(?!(?:build|help|telemetry)\b)/, values: /^(?:-[tAS]|--(?:token|scope|cwd|local-config|global-config))$/ }
+const VERCEL: ServiceTool = { service: 'Vercel', remote: /^(?!(?:build|dev|help|telemetry)\b)/, values: /^(?:-[tAS]|--(?:token|scope|cwd|local-config|global-config))$/ }
 
 const SERVICE_TOOLS: Readonly<Record<string, ServiceTool>> = {
   npm: NPM,
@@ -105,6 +107,16 @@ const SECRET_OPTION = /^--?[\w-]*(?:password|passwd|secret|token|api-?key|access
 /** Commands whose output is a credential. */
 const SECRET_PRINTED = /^(?:(?:npm|pnpm) token\b|aws (?:secretsmanager get-secret-value|ssm get-parameter|sts (?:assume-role|get-session-token|get-federation-token)|ecr\S* get-login-password|iam create-access-key|configure export-credentials|codeartifact get-authorization-token|kms decrypt)|gcloud (?:.* )?(?:print-(?:access|identity)-token|secrets versions access|keys create)|kubectl (?:get|describe|edit) (?:\S+,)?secrets?\b|kubectl create token|heroku (?:auth:token|config)\b|fly(?:ctl)? tokens?\b|(?:vercel|vc) env\b|supabase (?:secrets|projects api-keys)|railway variables|terraform login)/
 
+/** A setting's value may be a secret whatever its name, so a label keeps only the name. */
+const withoutValues = (label: string): string => label.replace(/(^|\s)([^\s=]+)=\S+/g, '$1$2=…')
+/** The program a remote shell runs: the rest of its command may hold anything. */
+const remoteProgram = (words: readonly string[]): string => {
+  const [first = ''] = words.join(' ').trim().split(/\s+/)
+  return first === '' ? 'session' : /^[\w./-]{1,60}$/.test(first) ? first : 'a command'
+}
+/** A query without its quoted values. */
+const queryLabel = (query: string): string => query.replace(/'[^']*'?|"[^"]*"?/g, '…')
+
 const wordsOf = (args: readonly string[], values: RegExp | undefined): readonly string[] =>
   args.filter((arg, at) => !arg.startsWith('-') && values?.test(args[at - 1] ?? '') !== true)
 
@@ -146,10 +158,11 @@ const REMOTE_END = /^(?:rsync:\/\/)?((?:[^/@:\s]+@)?(?:\[[^\]]+\]|[^/:\s]+)):/
 
 const sshCall = (program: string, args: readonly string[]): ToolCall | null => {
   // Everything after the host is the command that runs there, its options included.
+  if (/^-[a-zA-Z]*[GVQ]/.test(args[0] ?? '')) return null
   const at = args.findIndex((arg, index) => !arg.startsWith('-') && !SSH_VALUES.test(args[index - 1] ?? ''))
   if (at < 0) return null
   const host = withoutUser((args[at] ?? '').replace(/^ssh:\/\//, '')).replace(/[:/].*$/, '')
-  return callOf(program, [], { service: shownHost(host, valueOf(args.slice(0, at), ['-p']) ?? ''), place: placeOfHost(host), label: args.slice(at + 1).join(' ') || 'session', url: `ssh://${host}` })
+  return callOf(program, [], { service: shownHost(host, valueOf(args.slice(0, at), ['-p']) ?? ''), place: placeOfHost(host), label: remoteProgram(args.slice(at + 1)), url: `ssh://${host}` })
 }
 
 const copyCall = (program: string, args: readonly string[]): ToolCall | null => {
@@ -169,11 +182,12 @@ const DATABASES: Readonly<Record<string, Database>> = {
   mysql: { port: '3306', portOptions: ['-P', '--port'], query: ['-e', '--execute'], passwords: ['-p', '--password'] },
   mysqldump: { port: '3306', portOptions: ['-P', '--port'], query: [], passwords: ['-p', '--password'] },
   'redis-cli': { port: '6379', portOptions: ['-p'], query: [], passwords: ['-a', '--pass'], defaultHost: 'localhost' },
-  mongosh: { port: '27017', portOptions: ['--port'], query: ['--eval'], passwords: ['-p', '--password'], defaultHost: 'localhost' },
+  mongosh: { port: '27017', portOptions: ['--port'], query: [], passwords: ['-p', '--password'], defaultHost: 'localhost' },
 }
 const DATABASE_URL = /^[a-z][a-z0-9+]*:\/\/(?:[^\s/]*@)?(\[[^\]]+\]|[^/:?\s]*)(?::(\d+))?/i
 
 const databaseCall = (program: string, args: readonly string[], { port, portOptions, query, passwords, defaultHost }: Database): ToolCall | null => {
+  if (args.includes('--nodb')) return null
   const url = args.find(arg => DATABASE_URL.test(arg)) ?? args.map(arg => /^(?:--(?:dbname|uri)=|-d)(.+:\/\/.+)$/.exec(arg)?.[1]).find(found => found !== undefined)
   const [, urlHost, urlPort] = DATABASE_URL.exec(url ?? '') ?? []
   // Without a host it goes over a socket file or by the environment: nothing here says where.
@@ -182,7 +196,7 @@ const databaseCall = (program: string, args: readonly string[], { port, portOpti
   const secret = valueOf(args, passwords)
   return callOf(program, args, {
     service: shownHost(host, urlPort ?? valueOf(args, portOptions) ?? port), place: placeOfHost(host), url: url ?? '',
-    label: valueOf(args, query) ?? program, secrets: secret === undefined || secret.startsWith('-') ? [] : [secret],
+    label: queryLabel(valueOf(args, query) ?? program), secrets: secret === undefined || secret.startsWith('-') ? [] : [secret],
   })
 }
 
@@ -197,11 +211,11 @@ const dockerCall = (program: string, args: readonly string[]): ToolCall | null =
   const words = wordsOf(args, DOCKER_VALUES)
   const [verb = '', next] = words
   const label = words.join(' ')
-  if (verb === 'compose' && (next === 'pull' || next === 'push')) return callOf(program, args, { service: 'image registry', label })
+  if (verb === 'compose' && (next === 'pull' || next === 'push')) return callOf(program, args, { service: 'image registry', label, verb })
   if (!/^(?:pull|push|login|search)$/.test(verb)) return null
   const service = verb === 'login' ? next ?? 'Docker Hub' : verb === 'search' ? 'Docker Hub' : registryOf(next)
   const password = verb === 'login' ? valueOf(args, ['-p', '--password']) : undefined
-  return callOf(program, args, { service, place: placeOfHost(service), label, secrets: password === undefined ? [] : [password] })
+  return callOf(program, args, { service, place: placeOfHost(service), label, verb, secrets: password === undefined ? [] : [password] })
 }
 
 const AWS_VALUES = /^--(?:profile|region|output|query|endpoint-url|cli-read-timeout|cli-connect-timeout|color|ca-bundle)$/
@@ -214,7 +228,7 @@ const awsCall = (args: readonly string[]): ToolCall | null => {
 }
 
 const hostCall = (program: string, args: readonly string[]): ToolCall | null => {
-  if (/^(?:nc|ncat)$/.test(program) && args.some(arg => /^-[a-zA-Z]*l/.test(arg))) return null
+  if (/^(?:nc|ncat)$/.test(program) && args.some(arg => /^-[a-zA-Z]*[lU]/.test(arg))) return null
   const [host, port = ''] = wordsOf(args, /^-[cWwtiIsmMpqG]$/)
   return host === undefined ? null : callOf(program, args, { service: shownHost(withoutUser(host), port), place: placeOfHost(host), label: program })
 }
@@ -224,11 +238,11 @@ const claudeCall = (args: readonly string[]): ToolCall | null =>
 
 const serviceCall = (program: string, args: readonly string[]): ToolCall | null => {
   const tool = Object.hasOwn(SERVICE_TOOLS, program) ? SERVICE_TOOLS[program] : undefined
-  if (tool === undefined || args.some(arg => tool.offline?.test(arg) === true)) return null
+  if (tool === undefined || args.some(arg => tool.offline?.test(arg) === true) || (args.includes('-h') && tool.values?.test('-h') !== true)) return null
   const label = wordsOf(args, tool.values).join(' ')
   if (!tool.remote.test(label) || (label === '' && args.some(arg => /^-(?:v|V|-version)$/.test(arg)))) return null
   if (program === 'wrangler' && WRANGLER_LOCAL.test(label) && !args.includes('--remote')) return null
-  return callOf(program, args, { service: tool.service, label: label === '' ? program : label, ...(tool.method === undefined ? {} : { method: tool.method }), ...(tool.place === undefined ? {} : { place: tool.place }) })
+  return callOf(program, args, { service: tool.service, label: label === '' ? program : withoutValues(label), ...(label === '' ? {} : { verb: label.split(' ')[0] ?? '' }), ...(tool.method === undefined ? {} : { method: tool.method }), ...(tool.place === undefined ? {} : { place: tool.place }) })
 }
 
 const HOST_TOOLS: ReadonlySet<string> = new Set(['ping', 'nc', 'ncat', 'telnet', 'traceroute'])
@@ -239,7 +253,7 @@ export const NAMES_TOOL = new RegExp(`(?:^|[^\\w.-])(?:${[...Object.keys(SERVICE
 
 /** The call a tool's command makes, or null when it stays on this machine or cannot be told to leave it. */
 export const toolCall = (program: string, args: readonly string[]): ToolCall | null => {
-  if (args.includes('--help')) return null
+  if (args.includes('--help') || /^(?:-v|-V|--version)$/.test(args[0] ?? '')) return null
   if (program === 'ssh' || program === 'sftp') return sshCall(program, args)
   if (program === 'scp' || program === 'rsync') return copyCall(program, args)
   if (program === 'docker' || program === 'podman') return dockerCall(program, args)

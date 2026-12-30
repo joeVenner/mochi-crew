@@ -116,6 +116,36 @@ const headerSecrets = (header: string): readonly string[] => {
 /** A token piped into Azure DevOps' login, which reads it from its input. */
 const PIPED_LOGIN = /\b(?:echo|printf)\s+([^|\n]+)\|\s*az\s+devops\s+login\b/g
 
+const WORD = `("[^"]*"|'[^']*'|[^\\s"';&|]+)`
+/**
+ * Secrets by where they stand in a command, at any depth: inside `ssh host '…'` or a query no
+ * parser here reads them. Each pattern's first group is the value.
+ */
+const PLACED_SECRETS: readonly RegExp[] = [
+  // A password on standard input: `echo … | docker login --password-stdin`, `echo … | sudo -S`.
+  /\b(?:echo|printf)\s+(?:-\w+\s+)*("[^"]*"|'[^']*'|[^\s"'|]+)\s*\|[^|;&\n]{0,200}(?:-stdin\b|\bsudo\s+-\w*S|\blogin\b|\bpasswd\b|\bsecrets?\b)/g,
+  new RegExp(`\\b(?:mysql|mysqldump|mysqladmin|mariadb)\\b[^|;&\\n]{0,400}?\\s-p${WORD}`, 'g'),
+  new RegExp(`\\blogin\\b[^|;&\\n]{0,400}?\\s-p\\s*${WORD}`, 'g'),
+  new RegExp(`\\bsshpass\\s+-p\\s*${WORD}`, 'g'),
+  new RegExp(`\\b(?:vercel|vc|netlify)\\b[^|;&\\n]{0,400}?\\s-t\\s+${WORD}`, 'g'),
+  new RegExp(`\\bredis-cli\\b[^|;&\\n]{0,400}?\\s-a\\s*${WORD}`, 'g'),
+  new RegExp(`\\bput-parameter\\b[^|;&\\n]{0,400}?\\s--value[=\\s]${WORD}`, 'g'),
+  new RegExp(`\\s--?(?:otp|[\\w-]{0,40}(?:password|passwd|passphrase|secret|secret-string|token|api-?key|access-?key))[=\\s]\\s*${WORD}`, 'gi'),
+  // SQL and database shells.
+  /\b(?:password|identified\s+by)\s+'([^']+)/gi,
+  /\bauth\(\s*(?:["'][^"']*["']\s*,\s*)?["']([^"']+)/g,
+  /\b(?:AUTH(?:\s+\w+(?=\s+[^\s-]))?|requirepass|masterauth)\s+([^\s"';&|]+)/g,
+]
+/** `fly secrets set NAME=…` and the like: every value given is one. */
+const SET_SECRETS = /\b(?:secrets?\s+(?:set|put|import|create)|config:(?:set|add)|variables?\s+(?:--)?set|env\s+add)\b([^|;&\n]*)/g
+
+const unquoted = (value: string): string => value.replace(/^(["'])([\s\S]*)\1$/, '$2')
+const placedSecrets = (command: string): readonly string[] => [
+  ...PLACED_SECRETS.flatMap(pattern => [...command.matchAll(pattern)].map(([, value = '']) => unquoted(value))),
+  ...[...command.matchAll(SET_SECRETS)].flatMap(([, rest = '']) => [...rest.matchAll(/=("[^"]*"|'[^']*'|[^\s"']+)/g)].map(([, value = '']) => unquoted(value))),
+  ...[...command.matchAll(/:\/\/[^\s/@:"'?#]*:([^\s/@"']+)@/g)].map(([, value = '']) => value),
+]
+
 /** The values a call itself shows to be secret, longest first. */
 export const secretsOf = (call: NetCall): readonly string[] => {
   const command = call.command?.text ?? ''
@@ -124,6 +154,7 @@ export const secretsOf = (call: NetCall): readonly string[] => {
   const piped = [...command.matchAll(PIPED_LOGIN)].flatMap(([, words = '']) => words.trim().split(/\s+/).map(word => word.replace(/^["']|["']$/g, '')))
   const found = [
     ...assigned,
+    ...placedSecrets(command),
     ...piped,
     ...requests.flatMap(request => request.secrets ?? []),
     ...[...call.requestHeaders, ...call.responseHeaders, ...requests.flatMap(request => request.headers)].flatMap(headerSecrets),

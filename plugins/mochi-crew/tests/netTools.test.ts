@@ -4,6 +4,7 @@ import { parseCommand } from '../hooks/netParse'
 import type { NetCall } from '../hooks/netLog'
 import { EMPTY_LOG, addCalls, netText } from '../hooks/netLog'
 import { maskCallText, printsSecret } from '../hooks/netMask'
+import { detailLines, netListRows } from '../hooks/netView'
 
 const all = (command: string): readonly HttpRequest[] => parseCommand(command).requests
 const one = (command: string): HttpRequest => {
@@ -35,7 +36,7 @@ describe('tools with a service of their own', () => {
     for (const local of [
       'npm test', 'npm run build', 'npx eslint .', 'npm install --offline', 'yarn --version', 'npm install --help', 'pip list', 'pip install --no-index x', 'cargo build', 'go build ./...', 'go install .',
       'docker ps', 'docker run redis', 'docker compose up -d', 'kubectl config get-contexts', 'kubectl version --client', 'aws configure', 'aws s3 help', 'gcloud config list', 'terraform fmt', 'vercel dev --help', 'vercel --version',
-      'wrangler dev', 'wrangler d1 execute db --command "select 1"', 'supabase start', 'psql -c "select 1"', 'psql -h /tmp', 'rsync -a ./a:b ./c', 'scp a b', 'nc -l 8080', 'claude --version', 'echo npm install', 'ssh',
+      'wrangler dev', 'wrangler d1 execute db --command "select 1"', 'supabase start', 'psql -c "select 1"', 'psql -h /tmp', 'rsync -a ./a:b ./c', 'scp a b', 'nc -l 8080', 'claude --version', 'mongosh --version', 'mongosh --nodb', 'redis-cli --version', 'npm i -h', 'vercel dev', 'nc -U /tmp/sock', 'ssh -G host', 'echo npm install', 'ssh',
     ]) expect([local, all(local)]).toEqual([local, []])
   })
 
@@ -50,7 +51,7 @@ describe('tools with a service of their own', () => {
   })
 
   test('remote shells and copies name the host, never the user', async () => {
-    expect(row('ssh -i key -p 2222 me@build.example.com "ls -la"')).toEqual(['SSH', 'build.example.com:2222', 'ls -la'])
+    expect(row('ssh -i key -p 2222 me@build.example.com "ls -la"')).toEqual(['SSH', 'build.example.com:2222', 'ls'])
     expect(row('rsync -az dist/ me@web.example.com:/srv/app')).toEqual(['RSYNC', 'web.example.com', 'to /srv/app'])
     expect(row('scp web.example.com:/var/log/a.log .')).toEqual(['SCP', 'web.example.com', 'from /var/log/a.log'])
     expect(one('ssh 192.168.1.4 uptime').service?.place).toBe('local')
@@ -71,6 +72,25 @@ describe('their secrets', () => {
       'docker login -u me -p dummy-pass-1 ghcr.io', 'mysql -h db.example.com -pdummy-pass-1 -e "select 1"', 'redis-cli -h cache.example.com -a dummy-pass-1 ping',
       'vercel deploy --token dummy-pass-1', 'fly deploy --access-token=dummy-pass-1', 'psql postgres://me:dummy-pass-1@db.example.com/app', 'PGPASSWORD=dummy-pass-1 psql -h db.example.com',
     ]) expect(maskCallText(callFor(command), command)).not.toContain('dummy-pass-1')
+  })
+
+  test('nor does any place a command can hold one reach the list or the open call', async () => {
+    const SECRET = 'dummyPass77'
+    for (const command of [
+      `ssh h.example.com 'mysql -p${SECRET} db -e status'`, `ssh h.example.com 'docker login -u me -p ${SECRET}'`, `ssh h.example.com 'echo ${SECRET} | sudo -S ls'`,
+      `psql -h db.example.com -c "ALTER USER bob PASSWORD '${SECRET}'"`, `mongosh --host db.example.com --eval "db.auth('bob','${SECRET}')"`,
+      `fly secrets set DATABASE_URL_X=${SECRET}`, `supabase secrets set OPENAI=${SECRET}`, `heroku config:set STRIPE=${SECRET}`,
+      `redis-cli -u redis://:${SECRET}@cache.example.com:6379 ping`, `psql postgres://:${SECRET}@db.example.com/x`, `vercel -t ${SECRET} deploy`,
+      `aws secretsmanager create-secret --name a --secret-string ${SECRET}`, `aws ssm put-parameter --name p --type SecureString --value ${SECRET}`, `npm publish --otp ${SECRET}`,
+      `redis-cli -h r.example.com AUTH ${SECRET}`, `redis-cli -h r.example.com AUTH me ${SECRET}`, `redis-cli -h r.example.com config set requirepass ${SECRET}`,
+      `echo ${SECRET} | docker login -u me --password-stdin ghcr.io`, `mysql -h db.example.com -uroot -p"${SECRET}" x`, `sshpass -p ${SECRET} ssh h.example.com ls`,
+      `kubectl create secret generic db --from-literal=password=${SECRET}`, `helm upgrade r c --set auth.password=${SECRET}`, `vercel deploy -e DB_PASS=${SECRET}`,
+    ]) {
+      const request = all(command)[0]
+      const { log } = addCalls(EMPTY_LOG, [{ kind: 'http', method: 'X', place: 'external', where: 'x', name: request?.label ?? '', url: request?.url ?? '', startedAt: 0, command: netText(command) }])
+      const drawn = JSON.stringify([netListRows(log, 'all', null, false, 200, 10, 1), detailLines(log.calls[0] as NetCall, false, 200, 1)])
+      expect([command, drawn.includes(SECRET)]).toEqual([command, false])
+    }
   })
 
   test('a command that prints a credential hides its output', async () => {

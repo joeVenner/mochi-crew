@@ -12,6 +12,8 @@ export type HttpRequest = {
   readonly label?: string
   /** Who a tool talks to, for one that names a service and not an address. */
   readonly service?: { readonly name: string; readonly place: NetPlace }
+  /** The tool's subcommand, when it tells one run of it from another. */
+  readonly verb?: string
   /** Values its options show to be secret, so they are hidden wherever the call is shown. */
   readonly secrets?: readonly string[]
   /** What it prints is itself a secret, with no name beside it to tell. */
@@ -353,7 +355,7 @@ const toolRequests = (program: string, words: readonly string[], shared: Shared)
   if (call === null) return []
   const isSecretPrinted = call.isSecretPrinted && (!shared.isCaptured || shared.isPiped === true)
   return [plain(program, call.method, call.url, shared, {
-    label: call.label, service: { name: call.service, place: call.place }, outFile: file,
+    label: call.label, service: { name: call.service, place: call.place }, outFile: file, ...(call.verb === undefined ? {} : { verb: call.verb }),
     ...(call.secrets.length === 0 ? {} : { secrets: call.secrets }), ...(isSecretPrinted ? { isSecretPrinted } : {}),
   })]
 }

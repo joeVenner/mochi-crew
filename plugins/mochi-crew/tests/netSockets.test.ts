@@ -18,6 +18,13 @@ describe('a command’s processes', () => {
   test('its shell is Claude Code’s own child with that command, and is followed once', async () => {
     expect(findShell(procs, 100, COMMAND, new Set())).toBe(200)
     expect(findShell(procs, 100, COMMAND, new Set([200]))).toBe(undefined)
+    // Part of another command, or a shell that is not Claude Code's for commands, is not it.
+    expect(findShell(procs, 100, 'npm install', new Set())).toBe(undefined)
+    const others = parseProcs("7 100 /bin/sh -c npx some-server\n8 100 /bin/zsh -c source s && eval 'npm run dev' < /dev/null && pwd -P >| /tmp/cwd\n9 100 /bin/zsh -c eval 'npm run dev' && pwd -P >| /tmp/cwd")
+    expect(findShell(others, 100, 'npm run', new Set())).toBe(undefined)
+    expect(findShell(others, 100, 'pwd', new Set())).toBe(undefined)
+    expect(findShell(others, 100, 'npm run dev', new Set())).toBe(9)
+    expect(findShell(others, 100, 'npm run dev', new Set([9]))).toBe(8)
     expect(findShell(procs, 100, 'npm test', new Set())).toBe(undefined)
     expect(findShell(procs, 100, '…', new Set())).toBe(undefined)
   })

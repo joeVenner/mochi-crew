@@ -17,6 +17,7 @@ import { FAMILY_ARGV, argsArgv, childrenOf, findShell, flowTarget, isRunBy, pars
 /** Most commands end before the first look, and cost nothing. */
 const FIRST_LOOK_MS = 60
 const LOOK_TIMEOUT_MS = 3_000
+const RETRY_MS = 1_000
 /** A server left in the background is followed this long. */
 const MAX_BACKGROUND_MS = 10 * 60_000
 /** Commands followed at once; past it one runs unwatched. */
@@ -54,6 +55,12 @@ let watchedCount = 0
 let generation = 0
 // Undefined until first asked; false for good once the tools turn out not to work here.
 let isSupported: boolean | undefined
+let failures = 0
+/** One slow look on a busy machine is no reason to stop; this many in a row are. */
+const MAX_FAILURES = 3
+
+/** False once it is known that connections cannot be looked at here. */
+export const canWatch = (): boolean => isSupported !== false
 
 /** Stops every watch: the conversation ended, and its rows with it. */
 export const stopWatching = (): void => {
@@ -85,7 +92,7 @@ const placeOfRequest = ({ service, url }: HttpRequest): string => service?.place
  * going to such a place. Null when it is one of several and which cannot be told.
  */
 const requestOf = (flow: Flow, tree: ReadonlyMap<number, Proc>, { requests, ids }: Listed): number | null | undefined => {
-  const byTool = requests.flatMap((request, index) => (isRunBy(tree, flow.pid, request.tool) ? [{ request, id: ids[index] }] : []))
+  const byTool = requests.flatMap((request, index) => (isRunBy(tree, flow.pid, request.tool, request.verb) ? [{ request, id: ids[index] }] : []))
   if (byTool.length === 0) return undefined
   if (byTool.length === 1) return byTool[0]?.id ?? null
   const byPlace = byTool.filter(({ request }) => placeOfRequest(request) === flowTarget(flow).place)
@@ -97,7 +104,7 @@ export function watchConnections($: EngineInterface, command: string, agentId: s
   const born = generation
   const flows = new Map<string, SeenFlow>()
   /** Connections of each row: by the id of a listed call, or a key for one only seen here. */
-  const owners = new Map<string, { readonly id: number; readonly isListed: boolean; readonly keys: Set<string> }>()
+  const owners = new Map<string, { readonly id: number; readonly isListed: boolean; readonly keys: Set<string>; shown: string }>()
   let listed: Listed = { requests: [], ids: [] }
   let startedAt: number | null = null
   let shell: number | undefined
@@ -135,7 +142,7 @@ export function watchConnections($: EngineInterface, command: string, agentId: s
       return
     }
     const id = request ?? report.add({ kind: 'http', method: 'TCP', place, where, name: label, url: '', startedAt: now, note: SEEN_NOTE, ...(agentId === undefined ? {} : { agentId }) })
-    if (id !== undefined) owners.set(owner, { id, isListed: request !== undefined, keys: new Set([key]) })
+    if (id !== undefined) owners.set(owner, { id, isListed: request !== undefined, keys: new Set([key]), shown: '' })
   }
 
   const run = async (argv: readonly string[]): Promise<string> => (await $.process.run(argv, { timeoutMs: LOOK_TIMEOUT_MS })).stdout
@@ -165,18 +172,27 @@ export function watchConnections($: EngineInterface, command: string, agentId: s
     const now = await $.clock.now()
     if (born !== generation) return false
     const tree = parseProcs(args)
+    failures = 0
     for (const flow of parseFlows(sockets)) note(flow, tree, now)
-    for (const { id, keys } of owners.values()) report.change(id, { connection: connectionOf([...keys].flatMap(key => flows.get(key) ?? [])) })
+    for (const owner of owners.values()) {
+      const connection = connectionOf([...owner.keys].flatMap(key => flows.get(key) ?? []))
+      const shown = `${connection.addresses.join()} ${connection.received} ${connection.sent}`
+      // Unchanged figures would only redraw the tab.
+      if (shown === owner.shown) continue
+      owner.shown = shown
+      report.change(owner.id, { connection })
+    }
     return true
   }
 
   const wait = (ms: number): void => {
     timer = $.clock.after(ms, () => {
       void step().catch((error: unknown) => {
-        // A tool missing or refused stays so: better no watching than an error at every command.
-        isSupported = false
         logDebug($, error)
-        close()
+        failures += 1
+        if (failures >= MAX_FAILURES) isSupported = false
+        if (isSupported === false || state === 'over') close()
+        else if (!isClosed) wait(RETRY_MS)
       })
     })
   }

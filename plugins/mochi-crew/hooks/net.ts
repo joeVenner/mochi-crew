@@ -22,7 +22,7 @@ import { readReplies } from './netResponse'
 import type { NetRow } from './netView'
 import { detailLines, keptDetail, netListRows, turnedDetail } from './netView'
 import type { Watching } from './netWatch'
-import { stopWatching, watchConnections } from './netWatch'
+import { canWatch, stopWatching, watchConnections } from './netWatch'
 import { isSecretPath } from './tutorDigest'
 
 export const FRESH_NET_VIEW: NetView = { filter: 'all', selected: null, isOpen: false, line: 0 }
@@ -410,7 +410,7 @@ export async function readNetRows($: EngineInterface, columns: number, budget: n
   const isRaw = await read($, isNetRaw)
   const call = view.isOpen ? log.calls.find(one => one.id === view.selected) : undefined
   if (view.isOpen && call === undefined) return [{ key: 'net-gone', cells: [{ text: 'That call is no longer kept.', tone: 'dim' }] }]
-  if (call === undefined) return netListRows(log, view.filter, view.selected, isRaw, columns, budget, now, await read($, isNetWatching))
+  if (call === undefined) return netListRows(log, view.filter, view.selected, isRaw, columns, budget, now, (await read($, isNetWatching)) && canWatch())
   const key = `${isRaw}:${columns}:${call.endedAt === null ? revision : ''}`
   if (detail?.call !== call || detail.key !== key) detail = { call, key, rows: detailLines(call, isRaw, columns, now) }
   const page = Math.max(1, budget - 1)

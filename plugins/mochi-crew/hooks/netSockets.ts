@@ -11,8 +11,8 @@ export type NetConnection = { readonly addresses: readonly string[]; readonly re
 
 /** More processes than this are not asked about at once. */
 const MAX_PIDS = 64
-/** Compared of a command, which is enough to tell it from another. */
-const MAX_MATCH = 400
+/** What Claude Code's shell line holds after the command: its input, then where it ended up. */
+const AFTER_COMMAND = /^(?:devnull)?(?:pwd|$)/
 
 /** Who started whom, for every process; what each runs is asked only of the command's own. */
 export const FAMILY_ARGV: readonly string[] = ['/bin/ps', '-A', '-o', 'pid=,ppid=']
@@ -27,13 +27,19 @@ export const parseProcs = (text: string): ReadonlyMap<number, Proc> => new Map(t
 export const childrenOf = (procs: ReadonlyMap<number, Proc>, parent: number): readonly number[] => [...procs.values()].filter(({ ppid }) => ppid === parent).map(({ pid }) => pid)
 
 /** Letters and digits alone: the shell is given the command quoted once more, and `ps` escapes it again. */
-const bare = (text: string): string => text.replace(/\\\d{3}/g, '').replace(/[^A-Za-z0-9]/g, '')
+const bare = (text: string): string => text.replace(/\\\d{3}|M-\^?./g, '').replace(/[^A-Za-z0-9]/g, '')
 
 /** The shell Claude Code started for `command`: its own child, not yet followed for another call. */
 export const findShell = (procs: ReadonlyMap<number, Proc>, hostPid: number, command: string, taken: ReadonlySet<number>): number | undefined => {
-  const wanted = bare(command).slice(0, MAX_MATCH)
-  if (wanted === '') return undefined
-  return [...procs.values()].find(({ pid, ppid, args }) => ppid === hostPid && !taken.has(pid) && /^\S*sh\s/.test(args) && bare(args).includes(wanted))?.pid
+  if (bare(command) === '') return undefined
+  // Whole, so `npm run` is not taken for `npm run dev`; the newest of two alike is this one.
+  const wanted = `eval${bare(command)}`
+  const isIts = (args: string): boolean => {
+    const line = bare(args)
+    const at = line.lastIndexOf(wanted)
+    return at >= 0 && AFTER_COMMAND.test(line.slice(at + wanted.length))
+  }
+  return [...procs.values()].findLast(({ pid, ppid, args }) => ppid === hostPid && !taken.has(pid) && /^\S*sh\s/.test(args) && isIts(args))?.pid
 }
 
 /** A process and everything it started, itself first; empty once it is gone. */
@@ -103,12 +109,15 @@ const namesOf = ({ args }: Proc): readonly string[] => {
   return RUNNER.test(program) ? [program, programName(second === '-m' ? third : second)] : [program]
 }
 
-/** Whether a process belongs to `tool`: it, or what started it inside the command, goes by that name. */
-export const isRunBy = (tree: ReadonlyMap<number, Proc>, pid: number, tool: string): boolean => {
+/**
+ * Whether a process belongs to `tool`: it, or what started it inside the command, goes by that name
+ * and, when a `verb` is given, runs with it, so `npm test` is not taken for `npm ci`.
+ */
+export const isRunBy = (tree: ReadonlyMap<number, Proc>, pid: number, tool: string, verb?: string): boolean => {
   const wanted = programName(tool)
   const seen = new Set<number>()
   for (let proc = tree.get(pid); proc !== undefined && !seen.has(proc.pid); proc = tree.get(proc.ppid)) {
-    if (namesOf(proc).includes(wanted)) return true
+    if (namesOf(proc).includes(wanted) && (verb === undefined || proc.args.split(/\s+/).includes(verb))) return true
     seen.add(proc.pid)
   }
   return false

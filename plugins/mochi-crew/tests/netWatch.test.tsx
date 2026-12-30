@@ -130,7 +130,38 @@ describe('watching what a command connects to', () => {
     await host.clock.advance(5_000)
     host.release()
     expect((await ran).text).toBe('out')
-    expect(host.runs).toHaveLength(1)
+    expect(host.runs).toHaveLength(3)
+  })
+
+  test('tests run after an install are not the registry’s', async ($, on) => {
+    const host = mac(on)
+    host.tree = '201 200 npm test\n202 201 node /repo/node_modules/.bin/jest'
+    host.flows = 'node.202,0,0,\ntcp4 10.0.0.9:5001<->93.184.216.34:443,2000,18,'
+    const ui = await openTab($)
+    const ran = $.tool.call({ tool: 'Bash', command: 'npm ci && npm test' })
+    await host.clock.advance(300)
+    host.release()
+    await ran
+    await host.clock.advance(300)
+    const list = await textOf(ui)
+    for (const part of ['all 2', 'npm registry', '93.184.216.34:443', 'node jest']) expect(list).toContain(part)
+    await ui.unmount()
+  })
+
+  test('one failed look does not end the watch', async ($, on) => {
+    const host = mac(on)
+    host.tree = '201 200 node a.js'
+    host.flows = 'node.201,0,0,\ntcp4 10.0.0.9:5001<->93.184.216.34:443,2000,18,'
+    const ui = await openTab($)
+    host.isBroken = true
+    const ran = $.tool.call({ tool: 'Bash', command: 'npm test' })
+    await host.clock.advance(100)
+    host.isBroken = false
+    await host.clock.advance(2_000)
+    host.release()
+    await ran
+    expect(await textOf(ui)).toContain('93.184.216.34:443')
+    await ui.unmount()
   })
 
   test('w stops it, and says so', async ($, on) => {
