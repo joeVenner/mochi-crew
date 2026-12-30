@@ -93,7 +93,9 @@ const rowName = (call: NetCall, isRaw: boolean): string => {
   if (call.kind !== 'command') return shown(call, nameOf(call), isRaw)
   if (call.command === undefined) return 'dropped to make room for newer calls'
   const text = call.command.text.slice(0, MAX_ROW_TEXT)
-  return safeText((isRaw ? text : maskCallText(call, text)).replace(/\s+/g, ' ').trim())
+  const line = (isRaw ? text : maskCallText(call, text)).replace(/\\?\s+/g, ' ').trim()
+  // Where it ran would push out what it ran.
+  return safeText(line.replace(/^cd (?:"[^"]*"|'[^']*'|[^\s;&|"']+) ?(?:&&|;) ?(?=\S)/, ''))
 }
 
 const callRow = (call: NetCall, isSelected: boolean, columns: number, isRaw: boolean, bar: string | null): NetRow => {
