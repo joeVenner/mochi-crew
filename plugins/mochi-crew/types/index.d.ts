@@ -107,7 +107,7 @@ export type ScratchView = {
 export type NetPlace = 'local' | 'external' | 'unknown'
 
 /** Which calls the Net tab lists. */
-export type NetFilter = 'all' | 'local' | 'external' | 'model' | 'mcp'
+export type NetFilter = 'all' | 'local' | 'external' | 'model' | 'mcp' | 'command'
 
 /** What the Net tab shows. Only ids and choices: the calls themselves stay in the plugin's memory, as other plugins can read this. */
 export type NetView = {

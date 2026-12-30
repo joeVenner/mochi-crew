@@ -21,7 +21,8 @@ export type NetOutcome = 'running' | 'ok' | 'failed' | 'done'
 /** One call as the Net tab keeps it, unmasked: memory only, never $.state and never disk. */
 export type NetCall = {
   readonly id: number
-  readonly kind: 'http' | 'mcp' | 'model'
+  /** `command`: a shell command that names no request of its own. */
+  readonly kind: 'http' | 'mcp' | 'model' | 'command'
   readonly method: string
   readonly place: NetPlace
   readonly where: string
@@ -108,12 +109,12 @@ export const changeCall = (log: NetLog, id: number, change: Partial<Omit<NetCall
 export const outcomeOfStatuses = (statuses: readonly number[]): NetOutcome =>
   statuses.length === 0 ? 'done' : statuses.some(status => status === 0 || status >= 400) ? 'failed' : 'ok'
 
-export const NET_FILTERS: readonly NetFilter[] = ['all', 'local', 'external', 'model', 'mcp']
+export const NET_FILTERS: readonly NetFilter[] = ['all', 'local', 'external', 'model', 'mcp', 'command']
 
 export const nextFilter = (current: NetFilter): NetFilter => NET_FILTERS[(NET_FILTERS.indexOf(current) + 1) % NET_FILTERS.length] ?? 'all'
 
 export const filterCalls = (calls: readonly NetCall[], filter: NetFilter): readonly NetCall[] =>
-  filter === 'all' ? calls : calls.filter(call => (filter === 'local' || filter === 'external' ? call.kind === 'http' && call.place === filter : call.kind === filter))
+  filter === 'all' ? calls : calls.filter(call => (filter === 'command' ? call.kind === 'command' || call.command !== undefined : filter === 'local' || filter === 'external' ? call.kind === 'http' && call.place === filter : call.kind === filter))
 
 /** The call the keys move to from `selected` (null is the newest); past the newest it follows again. */
 export const movedSelection = (calls: readonly NetCall[], selected: number | null, by: number): number | null => {

@@ -66,6 +66,40 @@ describe('the net tab', () => {
     await ui.unmount()
   })
 
+  test('a command that calls nothing is listed too, and opens to what ran and what it printed', async ($, on) => {
+    const command = 'git log -10 --format=%h;\ngit status -sb | head -5; git rev-list --count main..HEAD'
+    const ran = engine(on, 'ddd2e9d judge a change')
+    const ui = await openTab($)
+    await $.tool.call({ tool: 'Bash', command })
+    expect(ran).toEqual([command])
+    const list = await textOf(ui)
+    for (const part of ['all 1', 'cmd', 'shell', 'git log -10', 'ok']) expect(list).toContain(part)
+    await ui.press({ key: 'net-open' })
+    const open = await textOf(ui)
+    for (const part of ['what ran', 'git rev-list --count main..HEAD', 'output', 'ddd2e9d judge a change']) expect(open).toContain(part)
+    await ui.unmount()
+  })
+
+  test('output that is a credential stays hidden, and a password never shows in a row', async ($, on) => {
+    engine(on, 'plain-looking-value')
+    const ui = await openTab($)
+    for (const command of ['cat .env', 'gh auth token', 'printenv', 'docker exec web env', `python -c "print(open('.env').read())"`, 'echo $MY_TOKEN', 'head -3 ~/.aws/credentials']) {
+      await $.tool.call({ tool: 'Bash', command })
+      await ui.press({ key: 'net-open' })
+      const open = await textOf(ui)
+      expect([command, open.includes('This command prints a secret'), open.includes('plain-looking-value')]).toEqual([command, true, false])
+      await ui.press({ key: 'net-open' })
+      // Past the newest the list follows again, so the next command is the one opened.
+      await ui.press({ key: 'net-down' })
+    }
+    await $.tool.call({ tool: 'Bash', command: 'vault login dummyPass77' })
+    expect(await textOf(ui)).not.toContain('dummyPass77')
+    await $.tool.call({ tool: 'Bash', command: 'cat dist/index.js README.md' })
+    await ui.press({ key: 'net-open' })
+    expect(await textOf(ui)).toContain('plain-looking-value')
+    await ui.unmount()
+  })
+
   test('a merge on Azure DevOps and a push are listed, and the commands run as they were', async ($, on) => {
     const ran = engine(on, 'completed')
     const ui = await mountPane($, props(60, 88))

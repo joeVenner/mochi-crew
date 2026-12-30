@@ -88,6 +88,14 @@ const barOf = (call: NetCall, from: number, to: number, now: number): string => 
   return `  ${' '.repeat(start)}${'━'.repeat(Math.min(length, cells - start))}`
 }
 
+/** What a row says of a call. A command shows as itself, masked before its lines are joined so no secret is split. */
+const rowName = (call: NetCall, isRaw: boolean): string => {
+  if (call.kind !== 'command') return shown(call, nameOf(call), isRaw)
+  if (call.command === undefined) return 'dropped to make room for newer calls'
+  const text = call.command.text.slice(0, MAX_ROW_TEXT)
+  return safeText((isRaw ? text : maskCallText(call, text)).replace(/\s+/g, ' ').trim())
+}
+
 const callRow = (call: NetCall, isSelected: boolean, columns: number, isRaw: boolean, bar: string | null): NetRow => {
   const isNarrow = columns < MIN_SIZE_COLUMNS
   const methodWidth = isNarrow ? 5 : METHOD
@@ -101,7 +109,7 @@ const callRow = (call: NetCall, isSelected: boolean, columns: number, isRaw: boo
       { text: cell(statusLabel(call), STATUS), tone: toneOf(call) },
       { text: cell(shown(call, call.method, isRaw), methodWidth), tone: 'dim' },
       { text: cell(shown(call, call.where, isRaw), whereWidth), tone: call.place === 'local' ? 'accent' : 'value' },
-      { text: cell(shown(call, nameOf(call), isRaw), Math.max(4, room - whereWidth)), tone: 'value' },
+      { text: cell(rowName(call, isRaw), Math.max(4, room - whereWidth)), tone: 'value' },
       ...(isNarrow ? [] : [{ text: right(sizeLabel(call), SIZE), tone: 'dim' as const }]),
       { text: right(timeLabel(call), TIME), tone: 'dim' },
       ...(bar === null ? [] : [{ text: bar, tone: toneOf(call) }]),
@@ -200,15 +208,18 @@ const factsOf = (call: NetCall, now: number): readonly string[] => [
 /** Everything kept of one call, as lines `width` cells wide. */
 export const detailLines = (call: NetCall, isRaw: boolean, width: number, now: number): readonly NetRow[] => {
   const isModel = call.kind === 'model'
+  const isCommand = call.kind === 'command'
+  const reply = isModel ? 'reply' : isCommand ? 'output' : 'response'
   const sections: readonly Section[] = [
-    { title: isModel ? `model · ${shortModel(call.model?.model ?? '')}` : `${call.method} · ${call.where}`, text: factsOf(call, now).join('\n') },
+    { title: isModel ? `model · ${shortModel(call.model?.model ?? '')}` : isCommand ? 'command' : `${call.method} · ${call.where}`, text: factsOf(call, now).join('\n') },
+    ...(isCommand ? bodySection('what ran', call.command ?? null) : []),
     ...(call.requestHeaders.length === 0 ? [] : [{ title: 'request headers', text: headersText(call, call.requestHeaders, isRaw) }]),
     ...bodySection(isModel ? 'messages sent' : 'request', call.requestBody),
     ...(call.responseHeaders.length === 0 ? [] : [{ title: 'response headers', text: headersText(call, call.responseHeaders, isRaw) }]),
     ...(!isRaw && call.responseBody !== null && printsSecret(call)
-      ? [{ title: 'response', text: 'This command prints a secret, so its output is hidden. Press m to show it.' }]
-      : bodySection(isModel ? 'reply' : 'response', call.responseBody)),
-    ...bodySection('command', call.command ?? null),
+      ? [{ title: reply, text: 'This command prints a secret, so its output is hidden. Press m to show it.' }]
+      : bodySection(reply, call.responseBody)),
+    ...(isCommand ? [] : bodySection('command', call.command ?? null)),
   ]
   return sections.flatMap(({ title, text, cutFrom }, section): readonly NetRow[] => [
     { key: `s${section}`, cells: [{ text: safeText(readable(call, title, isRaw)), tone: 'accent' }] },

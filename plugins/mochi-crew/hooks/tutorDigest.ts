@@ -78,6 +78,16 @@ const isSecretName = (segment: string): boolean => {
     || (name.startsWith('application') && name.endsWith('.properties'))
 }
 
+/** Whether a path is that of a secret, by its name or the folder it is in. */
+export const isCredentialPath = (path: string): boolean => {
+  const segments = path.split(/[\\/]+/).filter(segment => segment !== '' && segment !== '.')
+  const lower = segments.map(segment => segment.toLowerCase())
+  const [parent, name] = lower.slice(-2)
+  return segments.some(isSecretName)
+    || lower.slice(0, -1).some(folder => SECRET_FOLDERS.has(folder))
+    || SECRET_TAILS.some(([folder, file]) => parent === folder && name === file)
+}
+
 /**
  * Whether a path is secret-shaped or noise (a lockfile, a build output), so it must never be
  * read for the model: the name rules apply to the basename and to every folder segment, a
@@ -90,10 +100,7 @@ export const isSecretPath = (path: string): boolean => {
   if (segments.length === 0) return false
   const lower = segments.map(segment => segment.toLowerCase())
   const folders = lower.slice(0, -1)
-  const [parent, name] = lower.slice(-2)
-  return segments.some(isSecretName)
-    || folders.some(folder => SKIPPED_FOLDERS.has(folder) || SECRET_FOLDERS.has(folder))
-    || SECRET_TAILS.some(([folder, file]) => parent === folder && name === file)
+  return isCredentialPath(path) || folders.some(folder => SKIPPED_FOLDERS.has(folder))
 }
 
 /** A new file larger than this is not read for the digest at all: only its first lines would be shown. */

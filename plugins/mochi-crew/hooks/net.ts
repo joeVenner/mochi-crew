@@ -171,10 +171,28 @@ async function finishBash($: EngineInterface, parsed: ParsedCommand, since: numb
   }
 }
 
-/** Records the HTTP requests a shell command makes; any other command passes straight through. */
+/** Records a command that names no request: what ran, how it ended and what it printed. */
+async function watchCommand($: EngineInterface, command: string, agentId: string | undefined, run: Run): Promise<ToolCallResult> {
+  return watch($, startedAt => [{ kind: 'command', method: 'cmd', place: 'unknown', where: 'shell', name: '', url: '', startedAt, command: netText(command), ...(agentId === undefined ? {} : { agentId }) }], run, (ran, [id], endedAt) => {
+    if (id === undefined) return
+    const { text, size, isBackground } = bashOutput(ran)
+    if (isBackground) {
+      change($, id, { endedAt, outcome: 'done', note: 'It runs in the background, so its output is not seen.' })
+      return
+    }
+    const kept = netText(text)
+    const exitCode = hasFailed(ran) ? /^Exit code (\d+)/.exec(textOf(ran))?.[1] : undefined
+    change($, id, {
+      endedAt, outcome: hasFailed(ran) ? 'failed' : 'ok', responseBody: text === '' ? null : { ...kept, length: Math.max(kept.length, size) },
+      ...(exitCode === undefined ? {} : { note: `It exited with code ${exitCode}.` }),
+    })
+  })
+}
+
+/** Records the requests a shell command makes, or the command itself when it names none. */
 async function watchRequests($: EngineInterface, command: string, agentId: string | undefined, watching: Watching | null, run: Run): Promise<ToolCallResult> {
   const parsed = parseCommand(command)
-  if (parsed.requests.length === 0) return run()
+  if (parsed.requests.length === 0) return watchCommand($, command, agentId, run)
   let since = 0
   return watch($, startedAt => {
     since = startedAt
@@ -325,7 +343,9 @@ async function loadMessages($: EngineInterface, call: NetCall): Promise<void> {
     requestBody: netText(latest.join('\n\n')),
     note: isWhole
       ? `${before}${earlier > 0 ? `Showing the newest ${latest.length} of ${sent.length} messages. ` : ''}Claude Code does not share the system prompt.`
-      : `${before}The conversation was compacted since, so these are the messages it has now.`,
+      : isShortened(call) ? `${before}The conversation was compacted since, so these are the messages it has now.`
+        // It counts some it does not list, such as its own reminders.
+        : `${before}Claude Code lists ${all.length} of the ${call.model.messageCount} messages sent, so these are the newest it has now.`,
   })
 }
 

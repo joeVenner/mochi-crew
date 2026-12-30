@@ -1,7 +1,7 @@
 import type { NetCall } from './netLog'
 import { parseCommand } from './netParse'
 import { MASK, redactSecrets } from './redact'
-import { maskForModel } from './tutorDigest'
+import { isCredentialPath, maskForModel } from './tutorDigest'
 
 /** Header, variable and query names whose value is hidden. */
 const SECRET_NAME = /key|secret|token|auth(?!or)|cookie|session|credential|passw|passphrase|pwd|signature|(?:^|_)pat(?:$|_)/i
@@ -187,9 +187,17 @@ const secretsByCall = new WeakMap<NetCall, readonly string[]>()
 /** Hides what looks like a secret in a text of its own, such as a file. */
 export const maskText = (text: string): string => maskForModel(maskHttp(maskJsonFields(text.replace(INVISIBLE, ''))), MAX_LINE, MAX_LINE)
 
+/** Commands that print a file, or lines of it. */
+const READS_FILE = /\b(?:cat|bat|head|tail|less|more|nl|tac|grep|egrep|rg|ag|sed|awk|cut|jq|yq|strings|xxd|od|base64|diff|sort|tee|openssl|gpg|plutil)\s([^|;&\n]{1,2000})/g
+/** Commands that print the environment, or a credential from where one is kept. */
+const PRINTS_CREDENTIAL = /(?:^|[;&|(]|\n)\s*(?:env|printenv|export(?:\s+-p)?|set|declare\s+-x)\s*(?:$|[;&|)\n>])|\bprintenv\s+\w|\b(?:echo|printf)\b[^|;&\n]{0,200}\$\{?\w{0,60}(?:KEY|SECRET|TOKEN|PASS|PWD|CREDENTIAL)|\bgh\s+auth\s+(?:token|status\b[^|;&\n]{0,80}(?:-t|--show-token)\b)|\bsecurity\s+(?:find|dump)-|\bop\s+(?:read|item\s+get)\b|\bpass\s+show\b|\bvault\s+(?:read|kv\s+get|token)\b|\bdoppler\s+secrets\b|\bgit\s+credential\b|\bssh-keygen\b|\bexec\s[^|;&\n]{0,200}\s(?:env|printenv)\b|["']\.env\b/
+
+const readsCredential = (command: string): boolean =>
+  PRINTS_CREDENTIAL.test(command) || [...command.matchAll(READS_FILE)].some(([, words = '']) => words.split(/[\s"'<>=]+/).some(word => word !== '' && !word.startsWith('-') && isCredentialPath(word)))
+
 /** Whether the call's command prints a secret with nothing beside it to tell which part it is. */
 export const printsSecret = (call: NetCall): boolean =>
-  call.command !== undefined && parseCommand(call.command.text).requests.some(request => request.isSecretPrinted === true)
+  call.command !== undefined && ((call.kind === 'command' && readsCredential(call.command.text)) || parseCommand(call.command.text).requests.some(request => request.isSecretPrinted === true))
 
 /** Hides a call's secrets in any text shown of it: first those it names, then what looks like one. */
 export const maskCallText = (call: NetCall, text: string): string => {

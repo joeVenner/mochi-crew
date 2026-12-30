@@ -137,6 +137,21 @@ describe('recording', () => {
     await ui.unmount()
   })
 
+  test('a request with more messages than are listed is not said to have been compacted', async ($, on) => {
+    engine(on, {}, [{ role: 'user', content: [{ type: 'text', text: 'NEWEST' }] }])
+    on('turn.step', async function* (_$, e) {
+      return { turnId: e.turnId, index: e.index, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: null } as never
+    })
+    const ui = await open($)
+    const stream = $.turn.step({ turnId: 't', index: 0, model: 'claude-opus-5-5', messageCount: 5 })
+    while ((await stream.next()).done !== true) { /* drained */ }
+    await ui.press({ key: 'net-open' })
+    const shown = await textOf(ui)
+    expect(shown).toContain('lists 1 of the 5 messages sent')
+    expect(shown).not.toContain('compacted')
+    await ui.unmount()
+  })
+
   test('an opened request keeps its newest messages, and says when the conversation shrank since', async ($, on) => {
     const messages = [{ role: 'user', content: [{ type: 'text', text: 'OLDEST '.repeat(12_000) }] }, { role: 'user', content: [{ type: 'text', text: 'NEWEST' }] }]
     engine(on, {}, messages)

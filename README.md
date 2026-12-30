@@ -194,6 +194,16 @@ it only knows what they say: `–` means the command never showed a status, `<` 
 whole command's, and `×5` that a loop made five calls. A status is never guessed. For a model
 request, Claude Code shares no HTTP status, headers or system prompt.
 
+Every other Bash command is listed as well, since what it prints goes to the model with the next
+request. Open one for the whole command, its output and how it ended:
+
+```
+  ok   cmd    shell           git log -10; git status -sb       1.3k   40ms
+  fail cmd    shell           npm test                           12k   8.2s
+```
+
+`f` narrows the list to local, external, model, MCP or command rows.
+
 npm, pip, docker, kubectl, aws, ssh, psql and other tools get a row naming the service and the command,
 when that command surely goes out. For the rest, on macOS, Mochi looks at the connections a command
 opens while it runs, so a script's calls show too:
@@ -685,7 +695,8 @@ Commands:
   until you press `m`, and that choice is remembered: the logins, secret headers and secret-named
   variables of a call wherever they show, and what else looks like a secret. The output of an `az`
   command known to print a secret is hidden whole, and so is that of such commands of `aws`, `gcloud`,
-  `kubectl` and other tools. Patterns can miss one that looks like ordinary text.
+  `kubectl` and other tools, or one that reads a file such as `.env`. Patterns can miss one that
+  looks like ordinary text.
 - **Looking at connections is local too.** On macOS, while a Bash command runs, Mochi runs `ps` and
   `nettop`, without root. `ps` lists the ids of all processes; what they run is read only for Claude
   Code's own children, once per session for all to find Claude Code itself, and `nettop` is asked only

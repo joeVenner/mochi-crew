@@ -60,7 +60,7 @@ describe('watching what a command connects to', () => {
     expect((await ran).text).toBe('out')
     await host.clock.advance(300)
     const list = await textOf(ui)
-    for (const part of ['all 2', 'TCP', '104.16.2.34:443', 'node sync.mjs · 2 addresses', '5.0k', 'local :5432']) expect(list).toContain(part)
+    for (const part of ['all 3', 'npm run sync', 'TCP', '104.16.2.34:443', 'node sync.mjs · 2 addresses', '5.0k', 'local :5432']) expect(list).toContain(part)
     expect(list).not.toContain('running')
     await ui.press({ key: 'net-up' })
     await ui.press({ key: 'net-open' })
