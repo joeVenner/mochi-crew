@@ -89,7 +89,19 @@ export type TurnLedger = {
 }
 
 /** The HUD's tabs: what is happening, charts, the file tree, Mochi's own stats and care, and the calls Claude makes. */
-export type HudTab = 'now' | 'stats' | 'files' | 'mochi' | 'net' | 'scratch'
+export type HudTab = 'now' | 'stats' | 'files' | 'mochi' | 'net' | 'scratch' | 'news'
+
+/** What the News tab shows. */
+export type NewsView = {
+  readonly screen: 'list' | 'entry' | 'summary'
+  /** The entry picked with the keys; null picks the first. */
+  readonly selected: string | null
+  readonly filter: 'highlights' | 'fixes' | 'all'
+  /** Releases shown from before the last one read. */
+  readonly earlier: number
+  /** The first line on screen of what is open. */
+  readonly line: number
+}
 
 /** What the Scratch tab shows: paths only, never what a file holds. */
 export type ScratchView = {
@@ -107,7 +119,7 @@ export type ScratchView = {
 export type NetPlace = 'local' | 'external' | 'unknown'
 
 /** Which calls the Net tab lists. */
-export type NetFilter = 'all' | 'local' | 'external' | 'model' | 'mcp'
+export type NetFilter = 'all' | 'local' | 'external' | 'model' | 'mcp' | 'command'
 
 /** What the Net tab shows. Only ids and choices: the calls themselves stay in the plugin's memory, as other plugins can read this. */
 export type NetView = {
@@ -480,11 +492,16 @@ declare module 'claude-code' {
       netView: NetView
       /** Net tab: whether secrets show as they are (saved across sessions). */
       isNetRaw: boolean
+      /** Net tab: whether it looks at the connections commands open (saved across sessions). */
+      isNetWatching: boolean
       /** Net tab: counts up when a call changes, so an open tab redraws. */
       netRevision: number
       scratchView: ScratchView
       /** Counts changes to what was read from disk, so an open tab redraws. */
       scratchRevision: number
+      newsView: NewsView
+      /** Counts what was read, looked up or answered, so an open tab redraws. */
+      newsRevision: number
       /** Stats tab: this session's finished turns, oldest first. */
       history: readonly TurnSample[]
       /** The journal when this conversation began, so the Stats totals start over on a /clear. */

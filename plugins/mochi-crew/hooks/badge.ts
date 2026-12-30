@@ -92,7 +92,7 @@ async function isAppleTerminal($: EngineInterface): Promise<boolean> {
 }
 
 /** 32 random hex digits, so this lookup's own `ps` row cannot be mistaken for another's. */
-const freshMarker = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+export const freshMarker = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 
 /** Finds this session's tab and the colors every other tab wears. */
 async function locateTab($: EngineInterface): Promise<{ target: BadgeTab | undefined; others: Rgb16[] }> {

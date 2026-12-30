@@ -108,7 +108,7 @@ whose turn it is.
 
 ```
 ▍ Your turn · took 42s  “Tests pass.”
-1: now  2: stats  3: files  4: mochi  5: net  6: scratch
+1: now  2: stats  3: files  4: mochi  5: net  6: scratch  7: news
 ──────────────────────────────────────
 ```
 
@@ -194,6 +194,31 @@ it only knows what they say: `–` means the command never showed a status, `<` 
 whole command's, and `×5` that a loop made five calls. A status is never guessed. For a model
 request, Claude Code shares no HTTP status, headers or system prompt.
 
+Every other Bash command is listed as well, since what it prints goes to the model with the next
+request. Open one for the whole command, its output and how it ended:
+
+```
+  ok   cmd    shell           git log -10; git status -sb       1.3k   40ms
+  fail cmd    shell           npm test                           12k   8.2s
+```
+
+`f` narrows the list to local, external, model, MCP or command rows.
+
+npm, pip, docker, kubectl, aws, ssh, psql and other tools get a row naming the service and the command,
+when that command surely goes out. For the rest, on macOS, Mochi looks at the connections a command
+opens while it runs, so a script's calls show too:
+
+```
+  –    TCP    104.16.2.34:443   node sync.mjs         1.4M  ~2.1s
+  –    TCP    local :5432       node server.js        20k   ~8.0s
+```
+
+Such a row has the address, bytes and a rough time. It has no URL, status or body, as those are
+encrypted, and no name for the address. Mochi looks several times a second at first and less often
+later, so a call shorter than about a quarter of a second can be missed. Docker's own downloads are
+made by its daemon, outside the command, and with Claude Code's sandbox on, only its local proxy may
+show. `w` turns the looking off.
+
 **`6` scratch**: the temp files and folders Claude works with, newest first.
 
 ```
@@ -208,6 +233,28 @@ also used
 
 The list is this session's scratchpad. `also used` holds other paths under `/tmp` and `/var/folders`
 that a tool call named and that were there once it had run.
+
+**`7` news**: what changed in Claude Code since you last read it, sorted for you.
+
+```
+news    2.1.348 → 2.1.358 · 101 highlights · 500 not shown
+› new      /code-review --stack to review a branch and those it is stacked on…   2.1.352
+  new      Keys to select text and open links in fullscreen mode                 2.1.348
+  changed  /rewind to keep the current permission mode                           2.1.354
+```
+
+Highlights are additions, changes and removals for Claude Code in a terminal, on your system and
+provider, with commands and keys first. The rest is counted and one press of `f` away. The list comes
+from the changelog Claude Code keeps on disk, so opening the tab sends nothing.
+
+- `o` opens a change, with the closest section of the Claude Code docs.
+- `e` has the model say what it is, when it helps and how to try it, from that section.
+- `s` sums up the list in a few themes.
+- `t` puts the change's command in your prompt. You decide whether to send it, and a draft is kept.
+- `r` marks all of it as read, so the tab next shows only what came after. Until you do that the
+  first time, it shows the last three releases; `a` goes further back.
+
+Models can get a new feature wrong, so the changelog's own words always stand above the explanation.
 
 In a short pane the scene shrinks, then steps aside, and each tab drops its least important rows
 first, so the controls never scroll away. Press `v` to choose: sized to the pane, always small, or
@@ -520,7 +567,7 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 
 | Key | Where | Action |
 |---|---|---|
-| `1` to `6` | everywhere | the now, stats, files, mochi, net and scratch tabs |
+| `1` to `7` | everywhere | the now, stats, files, mochi, net, scratch and news tabs |
 | `q` | everywhere | open the Mochi Tutor tab (it never starts a round by itself) |
 | `v` | everywhere (terminal) | scene sized to the pane, always small, or hidden |
 | `t` | files | file tree on or off |
@@ -528,9 +575,18 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 | `j` `k` | net | move down or up the list, or turn a page of the open call |
 | `o` | net | open the picked call, or go back to the list |
 | `m` | net | show secrets as they are, or mask them again |
+| `w` | net | stop looking at the connections commands open, or start again |
 | `j` `k` | scratch | move down or up the list, or turn a page of the file shown |
 | `p` | scratch | show the picked file in the pane, or open and close the picked folder |
 | `o` | scratch (terminal) | open the picked file in your editor, or show the picked folder in Finder |
+| `j` `k` | news | move down or up the list, or turn a page of what is open |
+| `o` | news | open the picked change with its docs, or go back |
+| `e` | news | have the model explain the picked change |
+| `s` | news | have the model sum up the list |
+| `t` | news | put the picked change's command in your prompt, without sending it |
+| `f` `a` | news | highlights, fixes or all; earlier releases |
+| `r` | news | mark everything up to this version as read |
+| `g` | news | get the changelog from GitHub, when the copy on disk is missing or old |
 | `p` | mochi | pet (hearts float up) |
 | `f` | mochi | feed (a fish, caught mid-air) |
 | `d` | mochi | dance |
@@ -573,7 +629,7 @@ Commands:
 /mascot missions               this session's goals and progress
 /mascot achievements           badges earned and how to earn the rest
 /mascot meter                  the session meter in full, with notes for your provider
-/mascot tab <name>             open a tab: now, stats, files, mochi, net or scratch
+/mascot tab <name>             open a tab: now, stats, files, mochi, net, scratch or news
 /mascot scene [auto|small|off] size the scene to the pane, keep it small, or hide it
 /mascot files [on|off]         show or hide the file tree (on by default)
 /mascot tutor                  open the Mochi Tutor tab
@@ -668,7 +724,18 @@ Commands:
   saves a response with `-o`, Mochi reads that file, unless its name looks secret. Secrets are masked
   until you press `m`, and that choice is remembered: the logins, secret headers and secret-named
   variables of a call wherever they show, and what else looks like a secret. The output of an `az`
-  command known to print a secret is hidden whole. Patterns can miss one that looks like ordinary text.
+  command known to print a secret is hidden whole, and so is that of such commands of `aws`, `gcloud`,
+  `kubectl` and other tools, or one that reads a file such as `.env`. Patterns can miss one that
+  looks like ordinary text.
+- **Looking at connections is local too.** On macOS, while a Bash command runs, Mochi runs `ps` and
+  `nettop`, without root. `ps` lists the ids of all processes; what they run is read only for Claude
+  Code's own children, once per session for all to find Claude Code itself, and `nettop` is asked only
+  about the command's processes. Commands are not changed, and what is seen stays in memory with the
+  other calls. Press `w` to turn it off.
+- **The news tab goes out only when you ask.** `o`, a click on a change, and `e` search the docs at
+  `code.claude.com` with the change's own words, `g` gets the changelog from GitHub, and `e` and `s` ask
+  your tutor model through your own Claude account. Only public changelog and docs text is sent, never
+  anything of your project. Only the version you read up to is saved.
 - **The Scratch tab only looks.** While it is open, it lists the session's scratchpad and the folders
   you opened in it. When a call names another temp path, Mochi checks that it is there. It reads a file only when you preview
   it: up to 64 KB, secrets masked, never one whose name looks secret, and never through a link that
@@ -747,7 +814,8 @@ state and the pane.
 | `hudTabs.ts` · `hudSettings.ts` · `hud.ts` · `charts.ts` · `history.ts` | the HUD's tabs and how the pane is split, saved choices, layout helpers, charts and the turns they draw |
 | `mascot.ts` · `redact.ts` | labels, secret masking |
 | `diffView.ts` | the Files tab's diff: paging and heading |
-| `net.ts` · `netShell.ts` · `netParse.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
+| `net.ts` · `netShell.ts` · `netParse.ts` · `netTools.ts` · `netWatch.ts` · `netSockets.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, the tools it knows, watching a command's connections, reading `ps` and `nettop`, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
+| `news.ts` · `newsParse.ts` · `newsView.ts` | the news tab: its keys and lookups, reading and sorting the changelog, and the lines drawn from it |
 | `scratch.ts` · `scratchTree.ts` | the Scratch tab: reading temp folders and previews, and the list drawn from them |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |

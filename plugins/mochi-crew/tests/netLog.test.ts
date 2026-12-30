@@ -59,7 +59,7 @@ describe('filters and selection', () => {
   })
 
   test('filters go round', async () => {
-    expect(['all', 'local', 'external', 'model', 'mcp'].map(one => nextFilter(one as never))).toEqual(['local', 'external', 'model', 'mcp', 'all'])
+    expect(['all', 'local', 'external', 'model', 'mcp', 'command'].map(one => nextFilter(one as never))).toEqual(['local', 'external', 'model', 'mcp', 'command', 'all'])
   })
 
   test('the pick moves, stops at the first and follows again past the newest', async () => {

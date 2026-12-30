@@ -20,8 +20,10 @@ import { gutter, hudRule, hudWidthFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
 import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
-import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, watchBash, watchFetch, watchMcp, watchSearch } from './net'
+import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, toggleWatching, watchBash, watchFetch, watchMcp, watchSearch } from './net'
 import type { NetRow } from './netView'
+import { explainNews, fetchNews, markNewsRead, moveNews, openNews, readNewsKeys, readNewsRows, showEarlier, stepNewsFilter, summarizeNews, tryNews } from './news'
+import type { NewsRow } from './newsView'
 import { clearScratch, moveScratch, openScratch, readScratchKeys, readScratchRows, toggleScratch, watchTemp } from './scratch'
 import type { ScratchRow } from './scratchTree'
 import { tempPathOf, tempPathsIn } from './scratchTree'
@@ -2885,7 +2887,7 @@ export const register: Register = (on, options) => {
       await $.command.register({
         name,
         description: 'Open the Mochi crew pane, read the session journal or meter, show the file tree, quiz you on the project, set the session badge, change outfit, toggle sound',
-        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net|scratch> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
+        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net|scratch|news> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
       })
     }
     // The tree is read only for an open pane, so its first read waits for this one to open.
@@ -3060,6 +3062,7 @@ export const register: Register = (on, options) => {
       { key: 'net-up', hotkey: 'k', label: 'up', onPress: press(() => moveNet($, -1)) },
       { key: 'net-open', hotkey: 'o', label: netKeys.isOpen ? 'back' : 'open', onPress: press(() => openNet($)) },
       { key: 'net-raw', hotkey: 'm', label: netKeys.isRaw ? 'mask secrets' : 'show secrets', onPress: press(() => toggleRaw($)) },
+      ...(netKeys.isOpen ? [] : [{ key: 'net-watch', hotkey: 'w', label: netKeys.isWatching ? 'stop watching' : 'watch', onPress: press(() => toggleWatching($)) }]),
     ]
     const scratchKeys = tab === 'scratch' ? await readScratchKeys($) : null
     const scratchControls: readonly PaneControl[] = scratchKeys === null ? [] : [
@@ -3068,12 +3071,31 @@ export const register: Register = (on, options) => {
       { key: 'scratch-preview', hotkey: 'p', label: scratchKeys.action, onPress: press(() => toggleScratch($)) },
       ...(isTerminal ? [{ key: 'scratch-open', hotkey: 'o', label: 'open outside', onPress: press(() => openScratch($, e.surface)) }] : []),
     ]
+    const newsKeys = tab === 'news' ? await readNewsKeys($) : null
+    const isNewsList = newsKeys?.screen === 'list'
+    const newsControls: readonly PaneControl[] = newsKeys === null ? [] : [
+      ...(newsKeys.canFetch ? [{ key: 'news-get', hotkey: 'g', label: 'get newest', onPress: press(() => fetchNews($)) }] : []),
+      ...(newsKeys.hasEntries ? [
+        { key: 'news-down', hotkey: 'j', label: 'down', onPress: press(() => moveNews($, 1)) },
+        { key: 'news-up', hotkey: 'k', label: 'up', onPress: press(() => moveNews($, -1)) },
+        { key: 'news-open', hotkey: 'o', label: isNewsList ? 'open' : 'back', onPress: press(() => openNews($)) },
+        ...(newsKeys.screen === 'summary' ? [] : [{ key: 'news-explain', hotkey: 'e', label: 'explain', onPress: press(() => explainNews($, tutorConfig.model)) }]),
+        ...(newsKeys.canTry ? [{ key: 'news-try', hotkey: 't', label: 'try', onPress: press(() => tryNews($)) }] : []),
+      ] : []),
+      ...(newsKeys.canSumUp ? [{ key: 'news-summary', hotkey: 's', label: 'sum up', onPress: press(() => summarizeNews($, tutorConfig.model)) }] : []),
+      ...(isNewsList && !newsKeys.isMissing ? [
+        { key: 'news-filter', hotkey: 'f', label: 'filter', onPress: press(() => stepNewsFilter($)) },
+        { key: 'news-earlier', hotkey: 'a', label: 'earlier', onPress: press(() => showEarlier($)) },
+        { key: 'news-read', hotkey: 'r', label: 'mark read', onPress: press(() => markNewsRead($)) },
+      ] : []),
+    ]
     const controls: readonly PaneControl[] = [
       { key: 'tutor', hotkey: 'q', label: 'tutor', onPress: press(() => openTutor($)) },
       ...(isTerminal ? [{ key: 'scene', hotkey: 'v', label: 'scene', onPress: press(() => runMascotCommand($, 'scene')) }] : []),
       ...(tab === 'files' ? filesControls : []),
       ...netControls,
       ...scratchControls,
+      ...newsControls,
       ...(tab === 'mochi' ? [
         { key: 'pet', hotkey: 'p', label: 'pet', onPress: press(() => react($, 'pet')) },
         { key: 'feed', hotkey: 'f', label: 'feed', onPress: press(() => react($, 'feed')) },
@@ -3215,6 +3237,11 @@ export const register: Register = (on, options) => {
       ? hudRow({ key, cells, rank: 0 })
       : <Button key={key} plain onPress={press(() => toggleScratch($, path))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
 
+    /** An entry's row opens it. */
+    const newsRow = ({ key, cells, entryId }: NewsRow) => entryId === undefined
+      ? hudRow({ key, cells, rank: 0 })
+      : <Button key={key} plain onPress={press(() => openNews($, entryId))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
+
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
     const readStatsView = async () =>
       ({ meter: await readMeterView($, isWorking), history: await read($, history), totals: totalsSince(await read($, journal), await read($, journalAtStart)), now })
@@ -3257,6 +3284,8 @@ export const register: Register = (on, options) => {
           return (await readNetRows($, inner, budget, now)).map(netRow)
         case 'scratch':
           return (await readScratchRows($, inner, budget, now)).map(scratchRow)
+        case 'news':
+          return (await readNewsRows($, inner, budget, tutorConfig.model, now)).map(newsRow)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.

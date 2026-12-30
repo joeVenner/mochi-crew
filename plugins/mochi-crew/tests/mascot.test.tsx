@@ -325,7 +325,7 @@ describe('fair xp', () => {
     await xpIs($, 53)
 
     // The repeated completion counted the turn once in the journal too.
-    expect((await $.command.run(mascotCommand('journal'))).text).toContain('Turns      1 (1 shipped) ·')
+    await journalShows($, 'Turns      1 (1 shipped) ·')
 
     // A new turn starts a fresh ledger: the same file is new work again.
     await $.turn.start({ text: 'more', turnId: 't2' })
@@ -373,7 +373,7 @@ describe('compact hud', () => {
     on('agent.list', () => ({ value: [{ id: 'c1', type: 'Explore', description: 'scan', status: 'running' as AgentStatus }] }))
     on('turn.complete', ($, e) => ({ text: e.answer }))
     const ui = await $.ui.mount({
-      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 18 } },
+      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 19 } },
     })
     await $.agent.spawn({
       tool_use_id: 'toolu_test_c1',
@@ -576,9 +576,9 @@ describe('hud fit', () => {
     on('agent.list', () => ({
       value: [1, 2, 3].map(n => ({ id: `fit${n}`, type: 'Explore', description: 'scan', status: 'running' as AgentStatus })),
     }))
-    // The small scene (10 rows), status, tabs, rule and controls (5) leave three rows for the tab.
+    // The small scene (10 rows), status, tabs, rule and controls (6) leave three rows for the tab.
     const ui = await $.ui.mount({
-      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 18 } },
+      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 19 } },
     })
     const spawn = (n: number) => $.agent.spawn({
       tool_use_id: `toolu_test_fit${n}`,
@@ -784,22 +784,27 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
-  test('tabs answer to 1-6; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
-    mock.clock(on)
+  test('tabs answer to 1-7; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
+    const clock = mock.clock(on)
     mock.store(on)
     const expected = {
       now: [], stats: [], files: ['diff:d', 'files:t'],
       mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
-      net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m'],
+      net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m', 'net-watch:w'],
       scratch: ['scratch-down:j', 'scratch-up:k', 'scratch-preview:p'],
+      // No changelog on this machine.
+      news: ['news-get:g'],
     } as const
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: PANE_PROPS })
       for (const [tab, own] of Object.entries(expected)) {
         await ui.press({ key: `tab-${tab}` })
+        // The news tab offers its key once it has looked for the changelog.
+        if (tab === 'news') await clock.advance(200)
+        if (tab === 'news') await statusShows(ui, 'Press g to get it')
         const drawn = (await ui.findAll({ type: 'Button' })).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
         expect(drawn).toEqual([
-          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tab-net:5', 'tab-scratch:6', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tab-net:5', 'tab-scratch:6', 'tab-news:7', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
           ...(tab === 'scratch' && surface === 'terminal' ? ['scratch-open:o'] : []),
         ])
       }

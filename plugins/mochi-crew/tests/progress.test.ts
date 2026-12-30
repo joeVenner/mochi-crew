@@ -53,6 +53,13 @@ describe('progress', () => {
     expect(noteEdit(FRESH_LEDGER, '/a.ts', true)).toEqual({ ledger: FRESH_LEDGER, isRepeat: false })
   })
 
+  test('a test run scored just after its turn settled pays nothing more; the next turn pays again', async () => {
+    const paid = noteGreenTests(beginLedger(FRESH_LEDGER, 'a')).ledger
+    const settled = settleTurn(paid, 'a', 'answer').ledger
+    expect(noteGreenTests(settled).isFirst).toBe(false)
+    expect(noteGreenTests(beginLedger(settled, 'b')).isFirst).toBe(true)
+  })
+
   test('green tests pay once per turn', async () => {
     const first = noteGreenTests(FRESH_LEDGER)
     expect(first.isFirst).toBe(true)
