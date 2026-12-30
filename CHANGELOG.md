@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-30
+
 ### Added
 
 - A news tab (`7`) that sorts Claude Code's own changelog: what is new for your setup since you last
@@ -30,12 +32,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Each plan window has a bar of its own. The cache takes one line; its token counts stay in
   `/mascot meter`.
 
+### Fixed
+
+- The net tab no longer says a conversation was compacted when Claude Code only lists fewer messages.
+- A test run that ends just as the turn does no longer pays its XP twice.
+
 ## [1.14.1] - 2026-12-29
 
 ### Fixed
 
-- A test run that ends just as the turn does no longer pays its XP twice.
-- The net tab no longer says a conversation was compacted when Claude Code only lists fewer messages.
 - The net tab now lists `az` commands, such as opening or completing an Azure DevOps pull request, and
   git's push, fetch, pull, clone and ls-remote. It also finds calls inside a shell function.
 - Passwords and keys in `az` commands are masked, and the output of one that prints a secret is hidden
