@@ -283,21 +283,21 @@ describe('file tree pane', () => {
     await ui.unmount()
   })
 
-  test('a docked Now tab lists the changed files, unless the tree is off', async ($, on) => {
+  test('a docked Now tab names the changed files, with the tree on or off', async ($, on) => {
     mock.clock(on)
     mock.store(on)
     project(on)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: paneProps(60) })
     await $.tool.call({ tool: 'Edit', file_path: '/repo/hooks/README.md', old_string: 'a', new_string: 'b' })
-    await shows(ui, 'changed')
-    await shows(ui, 'README.md')
+    await shows(ui, 'Changed ')
+    await shows(ui, '1 file changed')
     await $.command.run(mochiCommand('files off'))
-    // The status line may still name the file; the list is gone.
-    expect(await ui.find({ type: 'Text', text: 'changed' })).toBeUndefined()
+    await shows(ui, 'Changed ')
+    await shows(ui, 'README.md')
     await ui.unmount()
   })
 
-  test('once the turn is handed back, the tree points at the last file, not a live one', async ($, on) => {
+  test('once the turn is handed back, no file is in hand any more', async ($, on) => {
     mock.clock(on)
     mock.store(on)
     project(on)
@@ -310,7 +310,8 @@ describe('file tree pane', () => {
     await shows(ui, 'editing hooks/README.md')
     await $.turn.complete({ answer: 'done', durationMs: 1000, isAborted: false, turnId: 't1', reason: 'answer' })
 
-    await shows(ui, 'last hooks/README.md')
+    await shows(ui, '1 file changed')
+    expect(await ui.find({ type: 'Text', text: 'Right now' })).toBeUndefined()
     await ui.unmount()
   })
 

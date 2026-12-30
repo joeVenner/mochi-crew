@@ -33,8 +33,9 @@ describe('/mascot arguments', () => {
   })
 
   test('tab picks a HUD tab, and needs a known one', async () => {
-    for (const tab of ['now', 'stats', 'files', 'mochi'] as const) expect(parseMascotCommand(`tab ${tab}`)).toEqual({ kind: 'tab', tab })
-    expect(parseMascotCommand('TAB Stats')).toEqual({ kind: 'tab', tab: 'stats' })
+    for (const tab of ['now', 'files', 'mochi'] as const) expect(parseMascotCommand(`tab ${tab}`)).toEqual({ kind: 'tab', tab })
+    // Its old name still finds the tab that took it in.
+    expect(parseMascotCommand('TAB Stats')).toEqual({ kind: 'tab', tab: 'now' })
     for (const args of ['tab', 'tab tutor', 'tab toString', 'tab now please']) {
       expect(parseMascotCommand(args)).toEqual({ kind: 'error', message: MASCOT_USAGE })
     }

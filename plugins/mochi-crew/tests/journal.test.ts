@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { EMPTY_JOURNAL, MAX_JOURNAL_FILES, journalLine, journalReport, record } from '../hooks/journal'
+import { EMPTY_JOURNAL, MAX_JOURNAL_FILES, journalReport, record } from '../hooks/journal'
 import { parseMascotCommand } from '../hooks/outfits'
 
 describe('journal', () => {
@@ -31,19 +31,10 @@ describe('journal', () => {
     for (let i = 0; i < MAX_JOURNAL_FILES + 10; i += 1) journal = record(journal, { kind: 'edit', file: `/f${i}`, hasFailed: false })
     expect(journal.files.length).toBe(MAX_JOURNAL_FILES)
     expect(journal.files.at(-1)).toBe(`/f${MAX_JOURNAL_FILES + 9}`)
-    expect(journalLine(journal)).toBe(`${MAX_JOURNAL_FILES}+ files`)
   })
 
   test('a negative turn length never subtracts time', async () => {
     expect(record(EMPTY_JOURNAL, { kind: 'turn', durationMs: -5 }).workingMs).toBe(0)
-  })
-
-  test('the HUD line appears once something happened', async () => {
-    expect(journalLine(EMPTY_JOURNAL)).toBeNull()
-    // Only non-zero parts: a lone command is not "0 files · 0 turns".
-    expect(journalLine(record(EMPTY_JOURNAL, { kind: 'command', hasFailed: false }))).toBe('1 command')
-    const journal = record(record(EMPTY_JOURNAL, { kind: 'turn', durationMs: 65_000 }), { kind: 'edit', file: '/x.ts', hasFailed: false })
-    expect(journalLine(journal)).toBe('1 file · 1 turn · 1m 05s working')
   })
 
   test('the report lists counts and the latest file names only', async () => {

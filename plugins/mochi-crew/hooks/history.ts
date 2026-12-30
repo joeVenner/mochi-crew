@@ -1,28 +1,21 @@
-import type { Measure, TurnFigures, TurnLedger, TurnOutcome, TurnSample } from '../types'
+import type { Measure, TurnFigures, TurnSample } from '../types'
 
-/** Turns the charts keep: more than the widest pane draws, so a long session stays small. */
+/** Turns kept, so a long session stays small. */
 export const MAX_SAMPLES = 60
 
 /** Adds a finished turn to the history. */
 export const addSample = (history: readonly TurnSample[], sample: TurnSample): readonly TurnSample[] =>
   [...history, sample].slice(-MAX_SAMPLES)
 
-/** The clean edits of the turn `turnId`, read before its ledger is settled; 0 when it has none left. */
-export const editsOfTurn = (ledger: TurnLedger, turnId: string): number => {
-  if (ledger.previous?.turnId === turnId) return ledger.previous.cleanEdits
-  if (ledger.settledTurnId === turnId) return 0
-  return ledger.turnId === turnId || ledger.turnId === undefined ? ledger.cleanEdits : 0
-}
-
-/** The figures of a measurement that a turn is charted with; none before the first one. */
+/** The figures of a measurement that a turn is kept with; none before the first one. */
 export const figuresOf = (measure: Measure | null): TurnFigures => ({
   ...(measure?.percent === undefined ? {} : { contextPercent: measure.percent, contextWindow: measure.window }),
   ...(measure?.costUsd === undefined ? {} : { costUsd: measure.costUsd }),
 })
 
-/** A finished turn as the charts keep it. */
-export const sampleOf = (turnId: string, outcome: TurnOutcome, durationMs: number, edits: number, figures: TurnFigures): TurnSample => ({
-  turnId, outcome, edits, durationMs: Math.max(0, Math.round(durationMs)), ...figures,
+/** A finished turn as it is kept. */
+export const sampleOf = (turnId: string, durationMs: number, figures: TurnFigures): TurnSample => ({
+  turnId, durationMs: Math.max(0, Math.round(durationMs)), ...figures,
 })
 
 /**

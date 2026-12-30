@@ -16,7 +16,7 @@ export type Mission = {
 /** This session's goals, in the order the HUD suggests them. */
 export const MISSIONS: readonly Mission[] = [
   { id: 'green', title: 'Get the tests green', target: 1, progress: journal => journal.greenRuns },
-  { id: 'ship-3', title: 'Ship 3 turns', target: 3, progress: journal => journal.shipped },
+  { id: 'ship-3', title: 'Change files in 3 messages', target: 3, progress: journal => journal.shipped },
   { id: 'squash', title: 'Fix a failing command', target: 1, progress: journal => journal.fixes },
   { id: 'delegate', title: 'Delegate to a subagent', target: 1, progress: journal => journal.hires },
 ]
@@ -31,16 +31,12 @@ export const newlyCompleted = (done: readonly string[], journal: Journal): reado
 const progressText = (mission: Mission, journal: Journal): string =>
   `${Math.min(mission.progress(journal), mission.target)}/${mission.target}`
 
-/** The HUD's "next" row: the next open mission (with its progress when it counts to more than 1). */
+/** The Mochi tab's next goal: the next open mission (with its progress when it counts to more than 1). */
 export const missionLine = (done: readonly string[], journal: Journal): string => {
   const next = MISSIONS.find(mission => !done.includes(mission.id))
   if (next === undefined) return 'All missions done'
   return `${next.title}${next.target > 1 ? ` (${progressText(next, journal)})` : ''}`
 }
-
-/** How many missions are done, as `1/4`. */
-export const missionCount = (done: readonly string[]): string =>
-  `${MISSIONS.filter(mission => done.includes(mission.id)).length}/${MISSIONS.length}`
 
 /** The `/mascot missions` list. */
 export const missionReport = (done: readonly string[], journal: Journal): string =>

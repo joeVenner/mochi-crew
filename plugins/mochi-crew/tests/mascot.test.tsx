@@ -289,7 +289,8 @@ describe('journal', () => {
     await $.tool.call({ tool: 'Bash', command: 'npm test' })
     await $.turn.complete({ answer: 'ok', durationMs: 20_000, isAborted: false, turnId: 't1', reason: 'answer' })
 
-    await statusShows(ui, '1 file · 1 turn · 20s working')
+    await statusShows(ui, '1 message')
+    await statusShows(ui, 'app.ts')
     const report = await $.command.run(mascotCommand('journal'))
     // An answered turn after a clean edit shipped a change.
     expect(report.text).toContain('Turns      1 (1 shipped) · 20s of Claude working')
@@ -390,7 +391,7 @@ describe('compact hud', () => {
     await statusShows(ui, 'Explorer')
     // What matters at a glance stays: whose turn it is, the mission, the small scene, the tabs.
     await statusShows(ui, 'Your turn')
-    await statusShows(ui, 'goal')
+    await statusShows(ui, 'Last message')
     expect((await ui.find({ type: 'Raster' }))?.props.rows).toBe(10)
     expect(await ui.find({ type: 'Button' })).toBeDefined()
     await ui.unmount()
@@ -784,11 +785,11 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
-  test('tabs answer to 1-7; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
+  test('tabs answer to 1-6; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)
     const expected = {
-      now: [], stats: [], files: ['diff:d', 'files:t'],
+      now: [], files: ['diff:d', 'files:t'],
       mochi: ['pet:p', 'feed:f', 'dance:d', 'outfit:o', 'place:b', 'sound:s'],
       net: ['net-filter:f', 'net-down:j', 'net-up:k', 'net-open:o', 'net-raw:m', 'net-watch:w'],
       scratch: ['scratch-down:j', 'scratch-up:k', 'scratch-preview:p'],
@@ -804,7 +805,7 @@ describe('pane buttons', () => {
         if (tab === 'news') await statusShows(ui, 'Press g to get it')
         const drawn = (await ui.findAll({ type: 'Button' })).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
         expect(drawn).toEqual([
-          'tab-now:1', 'tab-stats:2', 'tab-files:3', 'tab-mochi:4', 'tab-net:5', 'tab-scratch:6', 'tab-news:7', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+          'tab-now:1', 'tab-files:2', 'tab-mochi:3', 'tab-net:4', 'tab-scratch:5', 'tab-news:6', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
           ...(tab === 'scratch' && surface === 'terminal' ? ['scratch-open:o'] : []),
         ])
       }
@@ -853,7 +854,7 @@ describe('pane buttons', () => {
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'terminal', ...PANE, props })
     const scene = (await ui.find({ type: 'Raster' }))?.props
     expect([scene?.columns, scene?.rows]).toEqual([64, 10])
-    await statusShows(ui, 'goal')
+    await statusShows(ui, 'Last message')
     await ui.press({ key: 'tab-mochi' })
     for (const text of ['level', 'mood', 'energy', 'streak', 'badges', 'goals']) await statusShows(ui, text)
     await ui.unmount()
@@ -1030,7 +1031,7 @@ describe('bug battle', () => {
     await statusShows(ui, 'fighting a bug · npm test')
     await clock.advance(BUG_STALE_MS + 60_000)
     // The test's terminal paints no scene, so nothing beats; any redraw must leave the bug out.
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     expect(await ui.find({ type: 'Text', text: 'fighting a bug' })).toBeUndefined()
     await ui.unmount()
   })

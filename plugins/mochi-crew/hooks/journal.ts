@@ -21,8 +21,8 @@ export const EMPTY_JOURNAL: Journal = {
   files: [],
 }
 
-/** The counts the Stats tab sums up. */
-export type SessionTotals = Pick<Journal, 'turns' | 'workingMs' | 'commands' | 'failedCommands' | 'greenRuns'>
+/** The counts the Now tab sums up. */
+export type SessionTotals = Pick<Journal, 'turns' | 'workingMs' | 'commands' | 'failedCommands'>
 
 /** What the journal gained since `start`: a `/clear` begins a new conversation but not a new journal. */
 export const totalsSince = (journal: Journal, start: Journal): SessionTotals => ({
@@ -30,7 +30,6 @@ export const totalsSince = (journal: Journal, start: Journal): SessionTotals => 
   workingMs: journal.workingMs - start.workingMs,
   commands: journal.commands - start.commands,
   failedCommands: journal.failedCommands - start.failedCommands,
-  greenRuns: journal.greenRuns - start.greenRuns,
 })
 
 /** Something that happened this session, as the journal records it. */
@@ -74,22 +73,6 @@ export const record = (journal: Journal, event: JournalEvent): Journal => {
 }
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
-
-/** The distinct-file count; past the cap the journal no longer knows the exact number. */
-const fileCount = (journal: Journal): string =>
-  journal.files.length >= MAX_JOURNAL_FILES ? `${MAX_JOURNAL_FILES}+ files` : plural(journal.files.length, 'file')
-
-/** One HUD line: what this session has amounted to so far; null until something happened. */
-export const journalLine = (journal: Journal): string | null => {
-  // Only what is non-zero: "0 files · 0 turns" says nothing.
-  const parts = [
-    journal.files.length > 0 ? fileCount(journal) : '',
-    journal.turns > 0 ? plural(journal.turns, 'turn') : '',
-    journal.workingMs > 0 ? `${formatDuration(journal.workingMs)} working` : '',
-    journal.files.length === 0 && journal.commands > 0 ? plural(journal.commands, 'command') : '',
-  ].filter(part => part !== '')
-  return parts.length === 0 ? null : parts.join(' · ')
-}
 
 /** The `/mascot journal` report: this session's work, newest files last. */
 export const journalReport = (journal: Journal): string => {

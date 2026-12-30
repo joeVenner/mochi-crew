@@ -2,7 +2,6 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { Worker } from '../types'
 import { GUTTER, barCells, barWidthFor, column, comboBadge, crewSummary, gutter, hudRule, hudWidthFor, ruleFor, vitalNote } from '../hooks/hud'
-import { missionCount } from '../hooks/missions'
 
 const worker = (id: string, type: string): Worker => ({ id, type, description: 'x', joinedAt: 0 })
 
@@ -44,12 +43,11 @@ describe('instrument panel layout', () => {
     expect(barCells(3, 10)).toEqual({ filled: 10, empty: 0 })
   })
 
-  test('rules, notes and counts', async () => {
+  test('rules and notes', async () => {
     expect(ruleFor(40)).toHaveLength(38)
     expect(ruleFor(200)).toHaveLength(62)
     expect(vitalNote(16)).toBe('low')
     expect(vitalNote(25)).toBe('')
-    expect(missionCount(['green'])).toBe('1/4')
   })
 })
 
