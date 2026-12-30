@@ -107,6 +107,28 @@ const SECRET_OPTION = /^--?[\w-]*(?:password|passwd|secret|token|api-?key|access
 /** Commands whose output is a credential. */
 const SECRET_PRINTED = /^(?:(?:npm|pnpm) token\b|aws (?:secretsmanager get-secret-value|ssm get-parameter|sts (?:assume-role|get-session-token|get-federation-token)|ecr\S* get-login-password|iam create-access-key|configure export-credentials|codeartifact get-authorization-token|kms decrypt)|gcloud (?:.* )?(?:print-(?:access|identity)-token|secrets versions access|keys create)|kubectl (?:get|describe|edit) (?:\S+,)?secrets?\b|kubectl create token|heroku (?:auth:token|config)\b|fly(?:ctl)? tokens?\b|(?:vercel|vc) env\b|supabase (?:secrets|projects api-keys)|railway variables|terraform login)/
 
+/** Options that stand alone, so the next word is the command's own. */
+const ALONE = /^-(?:[DEOUgqy]|-(?:no-[\w-]+|save|save-dev|save-exact|dev|exact|global|yes|upgrade|force|frozen-lockfile|immutable|quiet|verbose|prod|production|json|all|all-namespaces|cask|remote|user|pre|locked|legacy-peer-deps|delete|recursive|watch|wait|install|atomic|create-namespace|auto-approve))$/
+/** Words after which a value may stand without an option. */
+const SENSITIVE = /^(?:secrets?|env|variables?|vars?|config|login|auth|tokens?)(?::\S*)?$/i
+
+/**
+ * The words of a command that are safe to show in the list: a word after an option not known to
+ * stand alone may be a secret, and so may what follows `secret set NAME`.
+ */
+const shownWords = (args: readonly string[], values: RegExp | undefined): readonly string[] => {
+  const end = args.findIndex(arg => arg.startsWith('<<'))
+  const words = (end < 0 ? args : args.slice(0, end)).filter((arg, at) => {
+    const before = args[at - 1] ?? ''
+    return !arg.startsWith('-') && values?.test(before) !== true && (!before.startsWith('-') || before.includes('=') || ALONE.test(before))
+  })
+  const at = words.findIndex(word => SENSITIVE.test(word))
+  const [sensitive = '', next = ''] = words.slice(Math.max(0, at))
+  if (at < 0) return words
+  const hasNext = !sensitive.includes(':') && (/^login$/i.test(sensitive) ? /^[\w-]+(?:\.[\w-]+)+(?::\d+)?$/.test(next) : /^[a-z][a-z-]*$/.test(next))
+  return words.slice(0, at + (hasNext ? 2 : 1))
+}
+
 /** A setting's value may be a secret whatever its name, so a label keeps only the name. */
 const withoutValues = (label: string): string => label.replace(/(^|\s)([^\s=]+)=\S+/g, '$1$2=…')
 /** The program a remote shell runs: the rest of its command may hold anything. */
@@ -210,7 +232,7 @@ const DOCKER_VALUES = /^(?:-[cHupf]|--(?:context|host|username|password|platform
 const dockerCall = (program: string, args: readonly string[]): ToolCall | null => {
   const words = wordsOf(args, DOCKER_VALUES)
   const [verb = '', next] = words
-  const label = words.join(' ')
+  const label = shownWords(args, DOCKER_VALUES).join(' ')
   if (verb === 'compose' && (next === 'pull' || next === 'push')) return callOf(program, args, { service: 'image registry', label, verb })
   if (!/^(?:pull|push|login|search)$/.test(verb)) return null
   const service = verb === 'login' ? next ?? 'Docker Hub' : verb === 'search' ? 'Docker Hub' : registryOf(next)
@@ -220,7 +242,7 @@ const dockerCall = (program: string, args: readonly string[]): ToolCall | null =
 
 const AWS_VALUES = /^--(?:profile|region|output|query|endpoint-url|cli-read-timeout|cli-connect-timeout|color|ca-bundle)$/
 const awsCall = (args: readonly string[]): ToolCall | null => {
-  const words = wordsOf(args, AWS_VALUES)
+  const words = shownWords(args, AWS_VALUES)
   const [service = '', action = '', ...rest] = words
   if (service === '' || service === 'help' || action === 'help' || (service === 'configure' && action !== 'sso')) return null
   // Only s3's arguments stand without an option; elsewhere a plain word is some option's value.
@@ -242,7 +264,8 @@ const serviceCall = (program: string, args: readonly string[]): ToolCall | null 
   const label = wordsOf(args, tool.values).join(' ')
   if (!tool.remote.test(label) || (label === '' && args.some(arg => /^-(?:v|V|-version)$/.test(arg)))) return null
   if (program === 'wrangler' && WRANGLER_LOCAL.test(label) && !args.includes('--remote')) return null
-  return callOf(program, args, { service: tool.service, label: label === '' ? program : withoutValues(label), ...(label === '' ? {} : { verb: label.split(' ')[0] ?? '' }), ...(tool.method === undefined ? {} : { method: tool.method }), ...(tool.place === undefined ? {} : { place: tool.place }) })
+  const shown = shownWords(args, tool.values).join(' ')
+  return callOf(program, args, { service: tool.service, isSecretPrinted: SECRET_PRINTED.test(`${program} ${label}`), label: shown === '' ? program : withoutValues(shown), ...(label === '' ? {} : { verb: label.split(' ')[0] ?? '' }), ...(tool.method === undefined ? {} : { method: tool.method }), ...(tool.place === undefined ? {} : { place: tool.place }) })
 }
 
 const HOST_TOOLS: ReadonlySet<string> = new Set(['ping', 'nc', 'ncat', 'telnet', 'traceroute'])

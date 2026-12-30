@@ -84,6 +84,16 @@ describe('their secrets', () => {
       `aws secretsmanager create-secret --name a --secret-string ${SECRET}`, `aws ssm put-parameter --name p --type SecureString --value ${SECRET}`, `npm publish --otp ${SECRET}`,
       `redis-cli -h r.example.com AUTH ${SECRET}`, `redis-cli -h r.example.com AUTH me ${SECRET}`, `redis-cli -h r.example.com config set requirepass ${SECRET}`,
       `echo ${SECRET} | docker login -u me --password-stdin ghcr.io`, `mysql -h db.example.com -uroot -p"${SECRET}" x`, `sshpass -p ${SECRET} ssh h.example.com ls`,
+      `vercel env add DB_PASS production --value ${SECRET}`, `printf '%s' ${SECRET} | vercel env add X production`, `poetry publish -u me -p ${SECRET}`, `poetry config pypi-token.pypi ${SECRET} && poetry publish`,
+      `fly deploy -t ${SECRET}`, `glab variable set MY_KEY ${SECRET}`, `netlify env:set MY_VAR ${SECRET}`, `wrangler secret put X <<< ${SECRET}`, `wrangler pages secret put X --value ${SECRET}`,
+      `docker login -u me --password-stdin ghcr.io <<< ${SECRET}`, `aws s3 cp f s3://b/k --sse-c-key ${SECRET}`, `npm config set //registry.npmjs.org/:_authToken ${SECRET} && npm publish`, `supabase db push -p ${SECRET}`,
+      `curl --pass ${SECRET} https://api.example.com`, `curl -E cert.pem:${SECRET} https://api.example.com`, `curl -U me:${SECRET} -x proxy:80 https://api.example.com`,
+      `redis-cli -h r.example.com ACL SETUSER bob on '>${SECRET}'`, `mysql -h db.example.com -e "SET PASSWORD FOR a = PASSWORD('${SECRET}')"`,
+      // Not read as calls of their own: their connections still show the command.
+      `gh secret set K --body ${SECRET}`, `gh secret set K -b"${SECRET}"`, `gh auth login --with-token <<< ${SECRET}`, `yarn config set npmAuthToken ${SECRET}`, `aws configure set aws_secret_access_key ${SECRET}`,
+      `twine upload -u __token__ -p ${SECRET} dist/*`, `cargo login ${SECRET}`, `vault login ${SECRET}`, `sqlcmd -S db -U sa -P ${SECRET}`, `mongodump -h db.example.com -u me -p ${SECRET}`, `smbclient //h/s -U me%${SECRET}`, `lftp -u me,${SECRET} sftp://h`,
+      `oc login https://api.example.com -u me -p ${SECRET}`, `openssl s_client -connect h:443 -pass pass:${SECRET}`, `rclone config create r sftp pass ${SECRET}`, `mc alias set s https://m.example.com AKIA ${SECRET}`, `sshpass -p'${SECRET}' ssh h ls`,
+      `docker build --build-arg NPM_TOKEN=${SECRET} --push .`, `psql "host=db.example.com password=${SECRET} user=me"`,
       `kubectl create secret generic db --from-literal=password=${SECRET}`, `helm upgrade r c --set auth.password=${SECRET}`, `vercel deploy -e DB_PASS=${SECRET}`,
     ]) {
       const request = all(command)[0]
@@ -91,6 +101,11 @@ describe('their secrets', () => {
       const drawn = JSON.stringify([netListRows(log, 'all', null, false, 200, 10, 1), detailLines(log.calls[0] as NetCall, false, 200, 1)])
       expect([command, drawn.includes(SECRET)]).toEqual([command, false])
     }
+  })
+
+  test('a row keeps the words that say what a command does', async () => {
+    const labels = ['npm install -D vite', 'pnpm add -g turbo', 'pip install -U requests', 'brew install --cask zed', 'docker push ghcr.io/a/b', 'kubectl -n a get pods', 'glab mr list'].map(command => all(command)[0]?.label)
+    expect(labels).toEqual(['install vite', 'add turbo', 'install requests', 'install zed', 'push ghcr.io/a/b', 'get pods', 'mr list'])
   })
 
   test('a command that prints a credential hides its output', async () => {

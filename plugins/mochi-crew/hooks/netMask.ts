@@ -113,8 +113,8 @@ const headerSecrets = (header: string): readonly string[] => {
   return /^basic\s/i.test(value) && bare.includes(':') ? [bare.slice(bare.indexOf(':') + 1)] : [bare]
 }
 
-/** A token piped into Azure DevOps' login, which reads it from its input. */
-const PIPED_LOGIN = /\b(?:echo|printf)\s+([^|\n]+)\|\s*az\s+devops\s+login\b/g
+/** What is piped into a login, `sudo -S` or a store of secrets, which read it from their input. */
+const PIPED_LOGIN = /\b(?:echo|printf)\s+([^|\n]{1,400})\|[^|;&\n]{0,200}(?:-stdin\b|\bsudo\s+-\w*S|\blogin\b|\bpasswd\b|\bsecrets?\b|\benv\s+add\b|--with-token\b)/g
 
 const WORD = `("[^"]*"|'[^']*'|[^\\s"';&|]+)`
 /**
@@ -122,16 +122,33 @@ const WORD = `("[^"]*"|'[^']*'|[^\\s"';&|]+)`
  * parser here reads them. Each pattern's first group is the value.
  */
 const PLACED_SECRETS: readonly RegExp[] = [
-  // A password on standard input: `echo … | docker login --password-stdin`, `echo … | sudo -S`.
-  /\b(?:echo|printf)\s+(?:-\w+\s+)*("[^"]*"|'[^']*'|[^\s"'|]+)\s*\|[^|;&\n]{0,200}(?:-stdin\b|\bsudo\s+-\w*S|\blogin\b|\bpasswd\b|\bsecrets?\b)/g,
   new RegExp(`\\b(?:mysql|mysqldump|mysqladmin|mariadb)\\b[^|;&\\n]{0,400}?\\s-p${WORD}`, 'g'),
   new RegExp(`\\blogin\\b[^|;&\\n]{0,400}?\\s-p\\s*${WORD}`, 'g'),
   new RegExp(`\\bsshpass\\s+-p\\s*${WORD}`, 'g'),
-  new RegExp(`\\b(?:vercel|vc|netlify)\\b[^|;&\\n]{0,400}?\\s-t\\s+${WORD}`, 'g'),
+  new RegExp(`\\b(?:vercel|vc|netlify|fly|flyctl)\\b[^|;&\\n]{0,400}?\\s-t\\s+${WORD}`, 'g'),
   new RegExp(`\\bredis-cli\\b[^|;&\\n]{0,400}?\\s-a\\s*${WORD}`, 'g'),
   new RegExp(`\\bput-parameter\\b[^|;&\\n]{0,400}?\\s--value[=\\s]${WORD}`, 'g'),
-  new RegExp(`\\s--?(?:otp|[\\w-]{0,40}(?:password|passwd|passphrase|secret|secret-string|token|api-?key|access-?key))[=\\s]\\s*${WORD}`, 'gi'),
+  new RegExp(`\\s--?(?:otp|[\\w-]{0,40}(?:password|passwd|passphrase|secret|secret-string|token|api-?key|access-?key|sse-c-key|source-key))[=\\s]\\s*${WORD}`, 'gi'),
+  new RegExp(`\\b(?:twine|poetry|mongo\\w{0,10}|supabase|oc|cf)\\b[^|;&\\n]{0,400}?\\s-p[=\\s]*${WORD}`, 'g'),
+  new RegExp(`\\bsqlcmd\\b[^|;&\\n]{0,400}?\\s-P\\s*${WORD}`, 'g'),
+  new RegExp(`\\b(?:secrets?|env|variables?)\\b[^|;&\\n]{0,400}?\\s(?:--value|--body|-b)[=\\s]*${WORD}`, 'g'),
+  new RegExp(`\\b(?:secrets?|env|variables?)(?:\\s+|:)set\\s+[\\w.-]+\\s+(?!-)${WORD}`, 'g'),
+  new RegExp(`\\b(?:config|configure)\\s+(?:set\\s+)?[^\\s-]\\S{0,200}(?:token|secret|password|passwd|_key|apikey|_auth|http-basic)\\S{0,40}\\s+(?!-)${WORD}`, 'gi'),
+  new RegExp(`\\b(?:cargo|vault)\\s+login\\s+(?!-)${WORD}`, 'g'),
+  // curl's certificate password and proxy login, and the tools that glue a password to a name.
+  new RegExp(`\\bcurl\\b[^|;&\\n]{0,400}?\\s--(?:proxy-)?pass[=\\s]\\s*${WORD}`, 'g'),
+  /\bcurl\b[^|;&\n]{0,400}?\s(?:-E|-U|--cert|--proxy-user)[=\s]*["']?[^\s:"']+:([^\s"';&|]+)/g,
+  /\bsmbclient\b[^|;&\n]{0,400}?\s-U\s*["']?[^\s%"']+%([^\s"';&|]+)/g,
+  /\blftp\b[^|;&\n]{0,400}?\s-u\s*["']?[^\s,"']+,([^\s"';&|]+)/g,
+  new RegExp(`\\bnetlify\\b[^|;&\\n]{0,400}?\\s-a\\s*${WORD}`, 'g'),
+  /\bopenssl\b[^|;&\n]{0,400}?\spass:([^\s"';&|]+)/g,
+  new RegExp(`\\brclone\\b[^|;&\\n]{0,400}?\\spass[=\\s]${WORD}`, 'g'),
+  new RegExp(`\\bmc\\s+alias\\s+set\\s+\\S+\\s+\\S+\\s+\\S+\\s+${WORD}`, 'g'),
+  // Whatever is handed over as input.
+  new RegExp(`<<<\\s*${WORD}`, 'g'),
   // SQL and database shells.
+  /\bpassword\(\s*["']([^"']+)/gi,
+  /\bSETUSER\b[^|;&\n]{0,400}?\s["']?>([^\s"';&|]+)/gi,
   /\b(?:password|identified\s+by)\s+'([^']+)/gi,
   /\bauth\(\s*(?:["'][^"']*["']\s*,\s*)?["']([^"']+)/g,
   /\b(?:AUTH(?:\s+\w+(?=\s+[^\s-]))?|requirepass|masterauth)\s+([^\s"';&|]+)/g,
