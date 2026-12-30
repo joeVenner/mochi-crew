@@ -7,6 +7,24 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-30
+
+### Changed
+
+- The now and stats tabs are one: what Claude did for your last message, how much of the chat's memory
+  and plan limits is left, how the chat went, and a line saying whether you need to act. It is written
+  in words, without the small charts. The other tabs move up one key, from `2` files to `6` news.
+- Files changed now include those a shell command wrote or committed, not only Claude's own edits.
+- Mochi's level and goals are in the mochi tab only, which names the next goal.
+
+### Fixed
+
+- A subagent's own run is no longer taken for your message, which could lose the message's edits and XP.
+
+### Removed
+
+- The stats tab. `/mascot tab stats` opens the now tab.
+
 ## [1.15.0] - 2026-12-30
 
 ### Added

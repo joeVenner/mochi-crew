@@ -88,8 +88,11 @@ export type TurnLedger = {
   settledTurnId?: string
 }
 
-/** The HUD's tabs: what is happening, charts, the file tree, Mochi's own stats and care, and the calls Claude makes. */
-export type HudTab = 'now' | 'stats' | 'files' | 'mochi' | 'net' | 'scratch' | 'news'
+/** The HUD's tabs: how the session is going, the file tree, Mochi's own figures and care, the calls Claude makes, temp files and Claude Code's news. */
+export type HudTab = 'now' | 'files' | 'mochi' | 'net' | 'scratch' | 'news'
+
+/** The files the message in hand, or the last one, changed: paths in the project. */
+export type TurnFiles = { readonly turnId: string | null; readonly files: readonly string[] }
 
 /** What the News tab shows. */
 export type NewsView = {
@@ -144,12 +147,10 @@ export type TurnFigures = {
   readonly costUsd?: number
 }
 
-/** One finished main-loop turn, as the Stats tab charts it. */
+/** One finished main-loop turn, as the Now tab compares it. */
 export type TurnSample = TurnFigures & {
   readonly turnId: string
-  readonly outcome: TurnOutcome
   readonly durationMs: number
-  readonly edits: number
 }
 
 /** Mochi's outfits; hooks/outfits.ts must define a pixel overlay for each. */
@@ -502,10 +503,13 @@ declare module 'claude-code' {
       newsView: NewsView
       /** Counts what was read, looked up or answered, so an open tab redraws. */
       newsRevision: number
-      /** Stats tab: this session's finished turns, oldest first. */
+      /** Now tab: this session's finished turns, oldest first. */
       history: readonly TurnSample[]
-      /** The journal when this conversation began, so the Stats totals start over on a /clear. */
+      /** The journal when this conversation began, so the Now tab's totals start over on a /clear. */
       journalAtStart: Journal
+      /** The journal when the latest message began, so its own commands can be told. */
+      journalAtTurn: Journal
+      turnFiles: TurnFiles
       /** Session meter: the latest measurement, null before one. */
       meterMeasure: Measure | null
       /** Session meter: main-conversation prompt-cache totals. */

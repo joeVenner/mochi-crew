@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, HookFailure, ModelCompleteRequest, ModelCompleteResult, ModelForkResult, ModelUsage, Register, RenderSurface, SessionMeasureInput, Timer, ToolCallResult, TurnCompleteInput, TurnStepResult, UiPane } from 'claude-code'
 
-import type { Bug, CacheTotals, Care, CrewStats, DiffView, FlashRating, FolderToggles, Gadget, HudTab, Journal, SceneSetting, TurnSample, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
+import type { Bug, CacheTotals, Care, CrewStats, DiffView, FlashRating, FolderToggles, Gadget, HudTab, Journal, SceneSetting, TurnSample, Measure, Provider, TouchedFile, TreeEntry, TreeFocus, TreeSnapshot, TurnFiles, TurnLedger, WorktreeSnapshot, MascotActivity, OutfitName, Quip, Reaction, Turn, TurnOutcome, TutorFailure, TutorFocus, TutorProject, TutorQuestion, TutorRound, TutorSession, TutorState, TutorUsage, Worker } from '../types'
 import type { Achievement, Facts } from './achievements'
 import { ACHIEVEMENTS, achievementList, newlyUnlocked, parseUnlocked } from './achievements'
 import { placeFor } from './badgePalette'
@@ -15,11 +15,15 @@ import { FRESH_CARE, activeReaction, applyCare, careAt, feelingOf, parseCare } f
 import { XP_PER_WORKER, hatOf, isOnStage, isRunningStatus, joinWorker, markFinished, pruneWorkers, rejoinWorker, workerCallEnded, workerCallStarted, workerEdited, workerFinished } from './crew'
 import { EMPTY_STATS, applyEdit, levelOf, parseStats } from './game'
 import type { HudTone } from './charts'
-import { addSample, editsOfTurn, figuresOf, sampleOf, settleFigures } from './history'
+import { MAX_SAMPLES, addSample, figuresOf, sampleOf, settleFigures } from './history'
 import { gutter, hudRule, hudWidthFor } from './hud'
 import { DEFAULT_SCENE, DEFAULT_TAB, HUD_TABS, isHudTab, isSceneSetting, nextSceneSetting } from './hudSettings'
 import type { HudRow } from './hudTabs'
-import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, changedFiles, nowRows, overviewRows, planBeside, planPane, statsRows, wrappedRows } from './hudTabs'
+import { BESIDE_GAP, MIN_BESIDE_HUD_COLUMNS, mochiRows, planBeside, planPane, wrappedRows } from './hudTabs'
+import { nowRows } from './nowTab'
+import type { NowView } from './nowTab'
+import { MAX_STAMPED, changedBetween, UNSEEN, maskSpoken, parseCommitted, projectPaths, stampOf } from './turnFiles'
+import type { WorkState } from './turnFiles'
 import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openNet, readNetKeys, readNetRows, stepFilter, toggleRaw, toggleWatching, watchBash, watchFetch, watchMcp, watchSearch } from './net'
 import type { NetRow } from './netView'
 import { explainNews, fetchNews, markNewsRead, moveNews, openNews, readNewsKeys, readNewsRows, showEarlier, stepNewsFilter, summarizeNews, tryNews } from './news'
@@ -32,8 +36,8 @@ import { SHIM_ENV, launchersFor, shimCandidates, shimLauncher } from './editor'
 import type { TreeRoot, TreePlace, TreeRow, WorktreeEntry } from './fileTree'
 import { MIN_TREE_ROWS, anchorOf, expandedDirs, focusIn, isAbsolutePath, isInside, isMissingListing, isMissingWorktreeListing, isWindowsRoot, isWorktreeOpen, diskSpelling, linkedWorktrees, openFolders, parseWorktreeList, placeFile, placeLabel, shownWorktrees, reachableFolders, reopenFor, reopenWorktreeFor, sessionTreeRows, spellingsOf, toggleFolder, toggleWorktreeFolder, parseGitStatus, parseNumstat, relativeTo, rowParts, safeText, toEntries, touch, touchedIn, treeLine, windowRows, withoutMounts } from './fileTree'
 import type { JournalEvent } from './journal'
-import { EMPTY_JOURNAL, journalLine, journalReport, record, totalsSince } from './journal'
-import { XP_PER_MISSION, missionCount, missionLine, missionReport, newlyCompleted } from './missions'
+import { EMPTY_JOURNAL, journalReport, record, totalsSince } from './journal'
+import { XP_PER_MISSION, missionLine, missionReport, newlyCompleted } from './missions'
 import type { Mission } from './missions'
 import { safeDetail } from './redact'
 import { activityLabel, fileName, gadgetForCommand, mcpToolLabel, workerDoing, workerNote } from './mascot'
@@ -143,6 +147,9 @@ const NO_HISTORY: readonly TurnSample[] = []
 const history = atom({ plugin: 'mochi-crew', key: 'history' } as const, NO_HISTORY)
 /** The journal when this conversation began: a `/clear` keeps the journal but starts the Stats totals over. */
 const journalAtStart = atom({ plugin: 'mochi-crew', key: 'journalAtStart' } as const, EMPTY_JOURNAL)
+const journalAtTurn = atom({ plugin: 'mochi-crew', key: 'journalAtTurn' } as const, EMPTY_JOURNAL)
+const NO_TURN_FILES: TurnFiles = { turnId: null, files: [] }
+const turnFiles = atom({ plugin: 'mochi-crew', key: 'turnFiles' } as const, NO_TURN_FILES)
 const NO_FOCUS: TreeFocus | null = null
 const treeFocus = atom({ plugin: 'mochi-crew', key: 'treeFocus' } as const, NO_FOCUS)
 const NOTHING_TOUCHED: readonly TouchedFile[] = []
@@ -821,8 +828,36 @@ const celebrateHire = async ($: EngineInterface, joining: Pick<Worker, 'id' | 't
   await unlock($, { hasHired: true, crewSize })
 }
 
+// Counts conversations, so what a turn of the last one still finds out is dropped after a /clear.
+let conversations = 0
+// What each message asked, masked and short, to name the slowest one. In memory only: other plugins can read `$.state`.
+const promptOfTurn = new Map<string, string>()
+const PROMPT_SHOWN = 40
+
+const notePrompt = (turnId: string, prompt: string): void => {
+  promptOfTurn.set(turnId, safeText(safeDetail(maskSpoken(prompt.slice(0, 1000).replace(/\s+/g, ' ').trim()), PROMPT_SHOWN)))
+  const [oldest] = promptOfTurn.keys()
+  if (promptOfTurn.size > MAX_SAMPLES && oldest !== undefined) promptOfTurn.delete(oldest)
+}
+
+// The project when the latest message began, to tell what it changed.
+let workAtTurn: { readonly turnId: string; readonly state: Promise<WorkState | undefined> } | undefined
+
 /** Claude started working on a prompt: Mochi wakes up (a fresh idle spell) and thinks along. */
-const beginTurn = async ($: EngineInterface, turnId: string): Promise<void> => {
+const beginTurn = async ($: EngineInterface, turnId: string, prompt: string): Promise<void> => {
+  const isNew = !promptOfTurn.has(turnId) && (await read($, ledger)).settledTurnId !== turnId
+  if (isNew) {
+    notePrompt(turnId, prompt)
+    // Started right away and not waited for: Claude is already at work.
+    const state = readWorkState($, []).catch((error: unknown) => {
+      $.ui.log(`mochi-crew: could not look at the project as a turn began: ${String(error)}`, { to: 'debug' })
+      return undefined
+    })
+    workAtTurn = { turnId, state }
+    const journalNow = await read($, journal)
+    await update($, journalAtTurn, (): Journal => journalNow)
+    await update($, turnFiles, (): TurnFiles => ({ turnId, files: [] }))
+  }
   await update($, ledger, (current): TurnLedger => beginLedger(current, turnId))
   const now = await $.clock.now()
   // A late or replayed start of a turn already seen (even one already handed back) changes nothing.
@@ -841,9 +876,10 @@ const endTurn = async ($: EngineInterface, turnId: string, outcome: TurnOutcome,
   // Keyed by turn id: a prompt queued right behind this turn may already have started a new
   // ledger (this turn's then waits in `previous`), and a repeated completion pays nothing.
   let bonus = 0
-  let edits = 0
+  let edited: readonly string[] = []
   await update($, ledger, (current): TurnLedger => {
-    edits = editsOfTurn(current, turnId)
+    // No id: edits made before any turn was seen to start.
+    edited = current.turnId === turnId || (current.turnId === undefined && current.settledTurnId !== turnId) ? current.files : []
     const settled = settleTurn(current, turnId, outcome)
     bonus = settled.bonus
     return settled.ledger
@@ -860,8 +896,11 @@ const endTurn = async ($: EngineInterface, turnId: string, outcome: TurnOutcome,
   if (!isDuplicate) await note($, { kind: 'turn', durationMs })
   if (!isDuplicate) {
     const figures = figuresOf(await read($, meterMeasure))
-    await update($, history, current => addSample(current, sampleOf(turnId, outcome, durationMs, edits, figures)))
+    await update($, history, current => addSample(current, sampleOf(turnId, durationMs, figures)))
     unmeasuredTurnId = turnId
+    void noteTurnFiles($, turnId, edited).catch((error: unknown) =>
+      $.ui.log(`mochi-crew: could not tell what a turn changed: ${String(error)}`, { to: 'debug' }),
+    )
   }
   if (bonus > 0) {
     await note($, { kind: 'shipped' })
@@ -1055,6 +1094,11 @@ const resetConversation = async ($: EngineInterface): Promise<void> => {
   unmeasuredTurnId = null
   const journalNow = await read($, journal)
   await update($, journalAtStart, (): Journal => journalNow)
+  await update($, journalAtTurn, (): Journal => journalNow)
+  await update($, turnFiles, (): TurnFiles => NO_TURN_FILES)
+  conversations += 1
+  promptOfTurn.clear()
+  workAtTurn = undefined
   await clearNet($)
   await clearScratch($)
 }
@@ -2445,6 +2489,53 @@ const sessionRoots = async ($: EngineInterface): Promise<{ root: string; real: s
   return treeRoots
 }
 
+/**
+ * The project's uncommitted files as they are now, and those of `known` whatever git says of them;
+ * undefined when there is no repository, or nobody would see it. Names, sizes and times only.
+ */
+const readWorkState = async ($: EngineInterface, known: readonly string[]): Promise<WorkState | undefined> => {
+  if (!isInteractive || !(await read($, isTreeOn)) || !(await isPaneOpen($))) return undefined
+  const { root } = await sessionRoots($)
+  const [prefix, status, head] = await Promise.all([
+    gitOutput($, root, ['rev-parse', '--show-prefix']),
+    gitOutput($, root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']),
+    gitOutput($, root, ['rev-parse', '--verify', '-q', 'HEAD']),
+  ])
+  if (prefix === undefined || status === undefined) return undefined
+  const marks = parseGitStatus(status, prefix.replace(/\n$/, ''))
+  const paths = [...new Set([...known, ...Object.keys(marks)])]
+  const stamps = await Promise.all(paths.map(async (path, index) => {
+    if (index >= MAX_STAMPED) return [path, UNSEEN] as const
+    return [path, stampOf(await $.fs.stat(`${root}/${path}`).catch(() => undefined))] as const
+  }))
+  return { ...(head === undefined ? {} : { head: head.trim() }), stamps: Object.fromEntries(stamps) }
+}
+
+/** Notes which files a finished turn changed: by Claude's edit tools, and by any command as git tells it. */
+const noteTurnFiles = async ($: EngineInterface, turnId: string, edited: readonly string[]): Promise<void> => {
+  const conversation = conversations
+  const { root, real } = await sessionRoots($)
+  const show = async (files: readonly string[]): Promise<void> => {
+    if (conversation !== conversations) return
+    // A prompt queued behind this turn may have begun already: the files shown are then its own.
+    await update($, turnFiles, (current): TurnFiles => (current.turnId === turnId || current.turnId === null ? { turnId, files } : current))
+    $.ui.invalidate('ui.render')
+  }
+  const own = projectPaths([root, real], edited)
+  await show(own)
+  const begun = workAtTurn?.turnId === turnId ? workAtTurn : undefined
+  const before = await begun?.state
+  if (before === undefined) return
+  const after = await readWorkState($, Object.keys(before.stamps))
+  if (after === undefined || workAtTurn !== begun) return
+  const startedAt = (await read($, history)).find(sample => sample.turnId === turnId)?.durationMs
+  const since = Math.floor(((await $.clock.now()) - (startedAt ?? 0)) / 1000) - 1
+  // Only commits made meanwhile: a pull or another branch brings files this turn did not write.
+  const committed = before.head === undefined || after.head === undefined || before.head === after.head ? undefined
+    : await gitOutput($, root, ['log', '--format=', '--name-only', '--relative', '-z', `--since=@${since}`, `${before.head}..${after.head}`, '--', '.'])
+  await show([...new Set([...own, ...changedBetween(before, after, parseCommitted(committed ?? ''))])])
+}
+
 /** Lists the repository's linked worktrees from git, never from a tool's input; none outside a repo. */
 const readWorktrees = async ($: EngineInterface): Promise<readonly WorktreeEntry[]> => {
   const { root, real } = await sessionRoots($)
@@ -3004,7 +3095,8 @@ export const register: Register = (on, options) => {
   // Observed, never altered: the turn runs and its answer passes through whatever the cat does.
   on('turn.start', async ($, e, next) => {
     const started = await next(e)
-    void beginTurn($, e.turnId).catch((error: unknown) =>
+    // A subagent's run is a turn of its own; the message in hand is the main loop's.
+    if (e.agentId === undefined) void beginTurn($, e.turnId, e.text ?? '').catch((error: unknown) =>
       $.ui.log(`mochi-crew: could not follow a turn's start: ${String(error)}`, { to: 'debug' }),
     )
     return started
@@ -3243,39 +3335,41 @@ export const register: Register = (on, options) => {
       : <Button key={key} plain onPress={press(() => openNews($, entryId))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
 
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
-    const readStatsView = async () =>
-      ({ meter: await readMeterView($, isWorking), history: await read($, history), totals: totalsSince(await read($, journal), await read($, journalAtStart)), now })
     const readMochiView = async () => {
       const wellbeing = careAt(await read($, care), now)
       return {
         stats: await read($, stats), mood: wellbeing.mood, energy: wellbeing.energy,
         badges: (await read($, achievements)).length, missionsDone: (await read($, missions)).length,
+        nextMission: missionLine(await read($, missions), await read($, journal)),
       }
     }
     const drawTab = async () => {
       switch (tab) {
         case 'now': {
           const diary = await read($, journal)
-          const done = await read($, missions)
+          const samples = await read($, history)
           const focus = await read($, treeFocus)
-          const view = {
+          const begun = await read($, turnFiles)
+          const { commands, failedCommands } = totalsSince(diary, await read($, journalAtTurn))
+          // Edits made before any turn was seen to start (a reload in mid-turn) are the ledger's too.
+          const files = isWorking || begun.turnId === null ? (await read($, ledger)).files : begun.files
+          const slowest = samples.reduce<TurnSample | undefined>((most, sample) => (most === undefined || sample.durationMs > most.durationMs ? sample : most), undefined)
+          const view: NowView = {
             bug: liveBug,
             crew: onStage,
             meter: await readMeterView($, isWorking),
-            filesLine: isTreeShown ? treeLine(focus, await read($, treeTouched)) : null,
-            isFileLive: focus !== null,
-            missionLine: missionLine(done, diary),
-            missionCount: missionCount(done),
-            journalLine: journalLine(diary),
+            isWorking,
+            work: isWorking || samples.length > 0 || commands > 0 || files.length > 0 ? { commands, failedCommands, files } : null,
+            fileLine: isTreeShown && focus !== null ? treeLine(focus, await read($, treeTouched)) : null,
+            history: samples,
+            totals: totalsSince(diary, await read($, journalAtStart)),
+            slowestPrompt: slowest === undefined ? '' : promptOfTurn.get(slowest.turnId) ?? '',
+            help: isTerminal && !e.props.isFocused ? 'To use the keys: ctrl+x, then tab' : null,
+            now,
           }
-          // Above the prompt every row comes out of the conversation, so the pane stays short there.
-          if (e.props.placement === 'inline' || e.props.placement === 'widget') return nowRows(view, columns, budget).map(hudRow)
-          const help = isTerminal && !e.props.isFocused ? 'To use the keys: ctrl+x, then tab' : null
-          const files = isTreeShown ? changedFiles(await read($, treeTouched), focus) : []
-          return overviewRows({ now: view, files, mochi: await readMochiView(), help }, columns, budget).map(hudRow)
+          const isInline = e.props.placement === 'inline' || e.props.placement === 'widget'
+          return nowRows(isInline ? { ...view, help: null } : view, columns, budget, isInline).map(hudRow)
         }
-        case 'stats':
-          return statsRows(await readStatsView(), columns, budget).map(hudRow)
         case 'files':
           return [openDiff === null ? await drawTree() : drawDiff(openDiff)]
         case 'mochi':

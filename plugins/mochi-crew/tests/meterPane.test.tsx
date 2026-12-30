@@ -87,7 +87,7 @@ describe('session meter in the pane', () => {
     expect(commands).toContain('mochi')
     await $.session.measure(measureEvent())
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     await shows(ui, 'opus 5.5')
     await ui.unmount()
   })
@@ -97,12 +97,12 @@ describe('session meter in the pane', () => {
     engine(on)
     await start($)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     await lacks(ui, 'opus 5.5')
     await ui.unmount()
   })
 
-  test('an API key session shows model, context, cache and cost on every surface', async ($, on) => {
+  test('an API key session shows model, memory and cost on every surface', async ($, on) => {
     mock.clock(on)
     engine(on)
     await start($)
@@ -111,10 +111,9 @@ describe('session meter in the pane', () => {
     await $.turn.complete(turnEvent(40_000, 2_000, 500))
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: paneProps() })
-      await ui.press({ key: 'tab-stats' })
+      await ui.press({ key: 'tab-now' })
       await shows(ui, 'opus 5.5')
       await shows(ui, ' 62% ')
-      await shows(ui, '48%')
       await shows(ui, '$4.12')
       // Mochi's own figures are one tab away.
       await ui.press({ key: 'tab-mochi' })
@@ -123,55 +122,21 @@ describe('session meter in the pane', () => {
     }
   })
 
-  test('idle time keeps counting on the desktop, where no animation ticker runs', async ($, on) => {
-    const clock = mock.clock(on)
-    engine(on)
-    await start($)
-    await $.session.measure(measureEvent())
-    await $.turn.complete(turnEvent(10, 10, 10))
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    await lacks(ui, '  idle 2m')
-    await clock.advance(2 * 60_000 + 1_000)
-    await shows(ui, '  idle 2m')
-    await ui.unmount()
-  })
-
-  test('a measurement arriving after a turn ends updates that turn in the chart', async ($, on) => {
-    mock.clock(on)
-    engine(on)
-    await start($)
-    await $.session.measure(measureEvent({ percent: 40 }))
-    await $.turn.complete(turnEvent(10, 10, 10))
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    // The turn is charted just after its hook returns; each command run lets it settle.
-    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: 'LAST TURN' })) === undefined; attempt += 1) {
-      await $.command.run(mascot('meter'))
-    }
-    await shows(ui, 'peak 40%')
-    await $.session.measure(measureEvent({ percent: 57 }))
-    await shows(ui, 'peak 57%')
-    await lacks(ui, 'peak 40%')
-    // Only the first one is the turn's own: a model switch re-measures the same context.
-    await $.session.measure(measureEvent({ percent: 90 }))
-    await shows(ui, 'peak 57%')
-    await ui.unmount()
-  })
-
-  test('a turn with a prompt queued behind it still gets its own measurement', async ($, on) => {
+  test('a measurement after a turn ends is that turn\'s, even with a prompt queued behind it', async ($, on) => {
     mock.clock(on)
     engine(on)
     on('turn.start', ($, e) => ({ turnId: e.turnId }))
     await start($)
-    await $.session.measure(measureEvent({ percent: 40 }))
-    await $.turn.complete(turnEvent(10, 10, 10))
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: 'peak 40%' })) === undefined; attempt += 1) await $.command.run(mascot('meter'))
-    await $.turn.start({ turnId: 'queued', text: 'next' } as never)
-    await $.session.measure(measureEvent({ percent: 57 }))
-    await shows(ui, 'peak 57%')
+    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: { ...paneProps(), bodyColumns: 100 } })
+    // Each turn ends unmeasured and adds 10 points right after: 45 points to 85% are four more.
+    await $.session.measure(measureEvent({ percent: 0 }))
+    for (const [index, percent] of [10, 20, 30, 40].entries()) {
+      await $.turn.complete(turnEvent(index + 1, 0, 0))
+      for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: `${index + 1} message` })) === undefined; attempt += 1) await $.command.run(mascot('meter'))
+      await $.turn.start({ turnId: `queued-${index}`, text: 'next' } as never)
+      await $.session.measure(measureEvent({ percent }))
+    }
+    await shows(ui, 'about 4 more messages')
     await ui.unmount()
   })
 
@@ -180,12 +145,12 @@ describe('session meter in the pane', () => {
     engine(on, { kind: 'bearer' })
     await start($)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     const window = (resetsAt: string) => measureEvent({ limits: [{ kind: 'five_hour', percentUsed: 34, resetsAt }] })
     await $.session.measure(window(new Date(3 * 3_600_000).toISOString()))
     await shows(ui, 'resets in 3h')
     await $.session.measure(window('soon'))
-    await shows(ui, '5h      ')
+    await shows(ui, '5-hour limit')
     await lacks(ui, 'resets in')
     await ui.unmount()
   })
@@ -197,10 +162,9 @@ describe('session meter in the pane', () => {
     await $.session.measure(measureEvent())
     await $.turn.complete(turnEvent(90, 0, 10))
     await $.turn.complete(turnEvent(0, 0, 1_000_000, 'agent-1'))
-    const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    await shows(ui, '90%')
-    await ui.unmount()
+    let text = ''
+    for (let attempt = 0; attempt < 50 && !text.includes('over 1 turn'); attempt += 1) text = (await $.command.run(mascot('meter'))).text ?? ''
+    expect(text).toContain('90% of input read from cache over 1 turn')
   })
 
   test('a subscription shows its plan window and no dollars', async ($, on) => {
@@ -209,8 +173,8 @@ describe('session meter in the pane', () => {
     await start($)
     await $.session.measure(measureEvent({ usd: 9.99, limits: [{ kind: 'five_hour', percentUsed: 34 }] }))
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    await shows(ui, '5h      ')
+    await ui.press({ key: 'tab-now' })
+    await shows(ui, '5-hour limit')
     await lacks(ui, '$9.99')
     await ui.unmount()
   })
@@ -221,14 +185,14 @@ describe('session meter in the pane', () => {
     await start($)
     await $.session.measure(measureEvent({ usd: 1 }))
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps(8) })
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     await shows(ui, ' 62% ')
     await shows(ui, '$1.00')
     await lacks(ui, 'opus 5.5')
     await ui.unmount()
   })
 
-  test('the engine\'s own cache expiry shows instead of a guess from idle time', async ($, on) => {
+  test('a break long enough to lose the cache says what the next message costs', async ($, on) => {
     const clock = mock.clock(on)
     engine(on)
     await start($)
@@ -236,11 +200,10 @@ describe('session meter in the pane', () => {
     await $.turn.complete(turnEvent(10, 10, 10))
     await $.session.measure({ ...measureEvent(), promptCache: { isWarm: true, expiresAt: now, ttl: '5m' } } as never)
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    await shows(ui, '  warm ')
+    await shows(ui, 'All good')
     await clock.advance(now + 60_000)
-    await shows(ui, ' cold')
-    await lacks(ui, '  warm ')
+    await shows(ui, 'rereads the whole chat')
+    await lacks(ui, 'All good')
     await ui.unmount()
   })
 
@@ -286,19 +249,19 @@ describe('session meter in the pane', () => {
     expect(toasts.filter(text => text.startsWith('Context')).length).toBe(1)
   })
 
-  test('a /clear empties the turn charts', async ($, on) => {
+  test('a /clear starts the chat\'s totals over', async ($, on) => {
     mock.clock(on)
     engine(on)
     await start($)
     await $.session.measure(measureEvent())
     await $.turn.complete(turnEvent(10, 10, 10))
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
-    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: 'LAST TURN' })) === undefined; attempt += 1) await $.command.run(mascot('meter'))
-    await shows(ui, 'LAST TURN')
+    await ui.press({ key: 'tab-now' })
+    for (let attempt = 0; attempt < 50 && (await ui.find({ type: 'Text', text: '1 message' })) === undefined; attempt += 1) await $.command.run(mascot('meter'))
+    await shows(ui, '1 message')
     await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } })
-    await lacks(ui, 'LAST TURN')
-    await lacks(ui, 'SESSION')
+    await lacks(ui, '1 message')
+    await shows(ui, 'none yet')
     await ui.unmount()
   })
 
@@ -309,7 +272,7 @@ describe('session meter in the pane', () => {
     await $.session.measure(measureEvent())
     await $.session.end({ reason: 'clear', sessionId: 's', resume: { id: 's' } })
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     await lacks(ui, 'opus 5.5')
     await ui.unmount()
   })
@@ -333,7 +296,7 @@ describe('session meter in the pane', () => {
     await $.session.measure(measureEvent())
     // The meter already reads the new model (its row says so) while the answering one stays put.
     const ui = await $.ui.mount({ plugin: 'mochi-crew', surface: 'desktop', ...PANE, props: paneProps() })
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     await shows(ui, 'sonnet 5')
     await ui.unmount()
     expect(await answeredBy()).toBe('claude-opus-5-5')

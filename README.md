@@ -108,77 +108,47 @@ whose turn it is.
 
 ```
 ▍ Your turn · took 42s  “Tests pass.”
-1: now  2: stats  3: files  4: mochi  5: net  6: scratch  7: news
+1: now  2: files  3: mochi  4: net  5: scratch  6: news
 ──────────────────────────────────────
 ```
 
-**`1` now**: an open bug, the crew, the context gauge, the file in hand, the next mission and the
-session so far.
+**`1` now**: what Claude just did, how much you have left, and how the chat went.
 
 ```
-EXP     Explorer · look notes.md
-context  62% ━━━━━━━━━━━━━━━━  620k/1M
-files   editing hooks/register.tsx
-goal    Ship 3 turns (1/3)  1/4 done
-so far  3 files · 5 turns · 4m 12s working
+Last message  6 commands, 1 failed · 2 files changed
+Changed       net.ts, README.md
+
+Chat memory    12% ━━━━━━━━━━━━━━━━  about 36 more messages · 119k/1M
+5-hour limit    5% ━━━━━━━━━━━━━━━━  resets in 3h44m
+Weekly limit   11% ━━━━━━━━━━━━━━━━  resets in 3d22h
+
+This chat     8 messages · 37m of work · 188 commands, 4 failed
+Slowest       18m 44s  “bump the version, open a pr…”
+Model         opus 5.6 · plan
+
+All good: nothing is close to running out
 ```
 
-Docked beside the chat there is more room, so it adds a bar per plan limit, the files changed this
-session and Mochi's level, in short groups:
+The last line is the one to act on: it changes when the chat's memory or a plan limit is nearly used
+up, when a break made the next message dearer, or when no prompt cache is reported. While Claude
+works, the first lines show the message in hand, the crew and the file being edited; a command that
+still fails stays on top until it passes.
 
-```
-context  34% ━━━━━━━━━━━━━━━━  343k/1M
-5h        3% ━━━━━━━━━━━━━━━━
-7d       30% ━━━━━━━━━━━━━━━━
+`Changed` counts what Claude's edit tools wrote and, in a git repository, what any command changed or
+committed. Git can't say who changed a file, so one you save while Claude works counts too. For
+commands' changes, the pane must be open when the message starts and the file tree on.
 
-goal    Get the tests green  0/4 done
-so far  2 files · 2 turns · 4m 22s working
+A short pane drops the gaps first, then the least important lines; above the prompt it shows seven at
+most.
 
-changed register.tsx  hooks
-        hudTabs.ts  hooks
-
-level    12  ━━━━━━━━━━━━━━━━  7/100
-```
-
-**`2` stats**: how close you are to a limit, how the latest turns went, and the session's totals. The
-first group is the [session meter](#session-meter).
-
-```
-LIMITS  opus 5.5 · plan
-context  62% ━━━━━━━━━━━━━━━━━━━━  124k/200k · +10% a turn
-5h       41% ━━━━━━━━━━━━━━━━━━━━  resets in 2h10m
-7d       18% ━━━━━━━━━━━━━━━━━━━━  resets in 3d3h
-cache    87% reused  warm 48m more
-
-LAST 12 TURNS  old → new
-context ▁▁▂▂▃▄▄▅▅▂▃▅  peak 71%
-time    ▁▄▂▁▆▂▄▁▂▇▁▃  avg 2m 15s · max 6m 40s
-edits   ▂▄▁▁▇▁▃▁▁▆▁▂  37 total
-result  ■■□–■■■□×■■■  8 shipped · 1 failed · 1 stopped
-        ■ shipped  □ answer  – stopped  × failed
-
-SESSION  12 turns in 27m · 48 commands, 3 failed · 5 test passes
-```
-
-Each column is one turn, the same one on every row, so reading down a column tells that turn's story.
-The notes on the right count only the turns shown. Bars start at five turns.
-
-| Chart | Reads |
-|---|---|
-| `context` | context fill when the turn ended, on a fixed 0 to 100% scale; red from 85%, `·` when not reported |
-| `time` · `edits` | how long the turn took and its clean edits, scaled to the largest shown |
-| `result` | `■` shipped a change, `□` answered, `–` stopped by you, `×` failed or declined |
-
-A short pane drops the totals and the legend first, then the headings, and keeps the limits longest.
-
-**`3` files**: the [file tree](#file-tree), with the whole tab to itself. Press `d` to read the changes
+**`2` files**: the [file tree](#file-tree), with the whole tab to itself. Press `d` to read the changes
 instead: the diff against the last commit of the file Claude touched last, new files included. `n` goes
 to the next changed file, `j` and `k` page down and up, `o` opens the file in your editor, and `d` goes
 back to the tree. It follows along as Claude edits.
 
-**`4` mochi**: level, mood, energy, streak, badges and goals, and the buttons to look after Mochi.
+**`3` mochi**: level, mood, energy, streak, badges and goals, and the buttons to look after Mochi.
 
-**`5` net**: the calls Claude makes, oldest first, much like the Network tab in Chrome.
+**`4` net**: the calls Claude makes, oldest first, much like the Network tab in Chrome.
 
 ```
 net     all 42 · 1 running · 2 failed
@@ -219,7 +189,7 @@ later, so a call shorter than about a quarter of a second can be missed. Docker'
 made by its daemon, outside the command, and with Claude Code's sandbox on, only its local proxy may
 show. `w` turns the looking off.
 
-**`6` scratch**: the temp files and folders Claude works with, newest first.
+**`5` scratch**: the temp files and folders Claude works with, newest first.
 
 ```
 scratch 12 here · 48k in files · 2 elsewhere
@@ -234,7 +204,7 @@ also used
 The list is this session's scratchpad. `also used` holds other paths under `/tmp` and `/var/folders`
 that a tool call named and that were there once it had run.
 
-**`7` news**: what changed in Claude Code since you last read it, sorted for you.
+**`6` news**: what changed in Claude Code since you last read it, sorted for you.
 
 ```
 news    2.1.348 → 2.1.358 · 101 highlights · 500 not shown
@@ -280,22 +250,25 @@ XP rewards progress, not keystrokes:
 A test run only counts when the suite really ran and passed: `npm test || true`, `npm test | tee log`
 and `pytest --collect-only` don't.
 
-**Missions** (once per session): get the tests green, ship 3 turns, fix a failing command, delegate
+**Missions** (once per session): get the tests green, change files in 3
+messages, fix a failing command, delegate
 to a subagent. **Badges** (kept across sessions): First Hire, Full Crew, On Fire, Night Owl,
 Bug Squasher, Veteran.
 
 ## Session meter
 
-The stats tab reads your session the way your provider means it. It appears after
-Claude's first reply.
+The now tab's gauges read your session the way your provider means it. They appear after Claude's
+first reply.
 
 | Row | Meaning |
 |---|---|
-| `LIMITS  opus 5.5 · plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
-| `context  62% ━━━  620k/1M · +6% a turn` | context used against the model's window, and what a turn adds on average (compacts left out). It turns red from 85%, where auto-compact is close, and reads `–` right after a compact |
-| `5h  34% ━━━  resets in 2h10m` | on a Claude plan: each usage window with the time until it resets; on a gateway, its spend limit. Red from 90% |
-| `cost    $4.12 est · $0.34 a turn` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate, and the average of the latest turns |
-| `cache    91% reused  idle 2m` | share of the main conversation's input served from the prompt cache (subagents keep caches of their own and are left out). `warm 4m more` counts down to the expiry Claude Code reports; without one, `cold` shows only once the cache has certainly expired |
+| `Chat memory  62%  about 3 more messages · 620k/1M` | context used against the model's window, and how many messages fit before 85% at the recent pace (compacts left out). Red from 85%, where auto-compact is close; `–` right after a compact |
+| `5-hour limit  34%  resets in 2h10m` | on a Claude plan: each usage window with the time until it resets; on a gateway, its spend limit. Red from 90% |
+| `Cost  $4.12 est · $0.34 a message` | on per-token billing (API key, Bedrock, Vertex, Foundry): the list-price estimate, and the average of the latest messages |
+| `Model  opus 5.6 · plan` | the session's model, shortened from any provider's id, and who serves it (`plan`, `api key`, `bedrock`, `vertex`, `foundry`, `gateway`) |
+
+The prompt cache shows only when it costs you: once it has expired, or when none is reported. Its
+hit rate is in `/mascot meter`.
 
 A toast appears once when context reaches 80% or 90%, when a plan or spend window reaches 80% or
 95%, or when prompt caching is never reported after three turns. That last one usually means a
@@ -567,7 +540,7 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 
 | Key | Where | Action |
 |---|---|---|
-| `1` to `7` | everywhere | the now, stats, files, mochi, net, scratch and news tabs |
+| `1` to `6` | everywhere | the now, files, mochi, net, scratch and news tabs |
 | `q` | everywhere | open the Mochi Tutor tab (it never starts a round by itself) |
 | `v` | everywhere (terminal) | scene sized to the pane, always small, or hidden |
 | `t` | files | file tree on or off |
@@ -629,7 +602,7 @@ Commands:
 /mascot missions               this session's goals and progress
 /mascot achievements           badges earned and how to earn the rest
 /mascot meter                  the session meter in full, with notes for your provider
-/mascot tab <name>             open a tab: now, stats, files, mochi, net, scratch or news
+/mascot tab <name>             open a tab: now, files, mochi, net, scratch or news
 /mascot scene [auto|small|off] size the scene to the pane, keep it small, or hide it
 /mascot files [on|off]         show or hide the file tree (on by default)
 /mascot tutor                  open the Mochi Tutor tab
@@ -654,6 +627,10 @@ Commands:
 
 ## Privacy and safety
 
+- **The now tab asks git what a message changed.** When a message starts and ends with the pane open
+  and the file tree on, Mochi runs `git status`, and `git log` for commits made meanwhile, and reads
+  the size and time of the changed files, never what they hold. It keeps the first words of your latest messages in memory only, masked, to
+  name the slowest one.
 - **Local, except the tutor when you use it.** The pet, HUD, meter, journal, file tree and badge
   make no network requests of their own. The session badge's title is handed to Claude
   Code the way a `/rename` is, and Claude Code handles it like any session name. The session

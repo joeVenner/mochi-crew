@@ -85,7 +85,7 @@ export type MascotCommand =
   | { kind: 'tutor'; action: TutorVerb }
   | { kind: 'error'; message: string }
 
-export const MASCOT_USAGE = 'usage: /mascot [pet | feed | dance | journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net|scratch|news> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]'
+export const MASCOT_USAGE = 'usage: /mascot [pet | feed | dance | journal | missions | achievements | meter | files [on|off] | tab <now|files|mochi|net|scratch|news> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]'
 
 /** Parses `/mascot` arguments; never throws, an unknown request is an `error` with usage. */
 export const parseMascotCommand = (args: string): MascotCommand => {
@@ -99,6 +99,8 @@ export const parseMascotCommand = (args: string): MascotCommand => {
   if (verb === 'meter' && value === undefined) return { kind: 'meter' }
   if (verb === 'files' && value === undefined) return { kind: 'files' }
   if (verb === 'files' && (value === 'on' || value === 'off')) return { kind: 'files', isOn: value === 'on' }
+  // The Stats tab is part of the Now tab.
+  if (verb === 'tab' && value === 'stats') return { kind: 'tab', tab: 'now' }
   if (verb === 'tab' && isHudTab(value)) return { kind: 'tab', tab: value }
   if (verb === 'scene' && value === undefined) return { kind: 'scene' }
   if (verb === 'scene' && isSceneSetting(value)) return { kind: 'scene', setting: value }

@@ -21,13 +21,13 @@ describe('missions', () => {
 
   test('the HUD line shows the count and the next open mission with its progress', async () => {
     expect(missionLine([], EMPTY_JOURNAL)).toBe('Get the tests green')
-    expect(missionLine(['green'], shipped(1))).toBe('Ship 3 turns (1/3)')
+    expect(missionLine(['green'], shipped(1))).toBe('Change files in 3 messages (1/3)')
     expect(missionLine(MISSIONS.map(mission => mission.id), EMPTY_JOURNAL)).toBe('All missions done')
   })
 
   test('the report ticks done missions and caps progress at the target', async () => {
     const report = missionReport(['ship-3'], shipped(5))
-    expect(report).toContain('[x] Ship 3 turns  3/3')
+    expect(report).toContain('[x] Change files in 3 messages  3/3')
     expect(report).toContain('[ ] Get the tests green  0/1')
   })
 

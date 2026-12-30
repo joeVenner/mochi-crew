@@ -116,7 +116,7 @@ describe('the scratch tab', () => {
   test('the scratchpad is listed when the tab opens, and on no other tab', async ($, on) => {
     const host = machine(on, { [`${ROOT}/pr.md`]: { content: 'hello' } })
     const ui = await mountPane($)
-    for (const tab of ['tab-now', 'tab-stats', 'tab-mochi', 'tab-net']) await press(host, ui, tab)
+    for (const tab of ['tab-now', 'tab-mochi', 'tab-net']) await press(host, ui, tab)
     await bash($, 'ls /tmp/a')
     await settled(host, ui)
     expect(host.lists).toEqual([])
@@ -355,7 +355,7 @@ describe('review findings', () => {
     host.files.set(`${ROOT}/late.txt`, { content: 'x', mtimeMs: 1 })
     await host.clock.advance(3_000)
     expect(await settled(host, ui)).toContain('late.txt')
-    await ui.press({ key: 'tab-stats' })
+    await ui.press({ key: 'tab-now' })
     await host.clock.advance(3_000)
     const before = host.lists.length
     await host.clock.advance(30_000)

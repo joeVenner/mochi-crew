@@ -1,15 +1,13 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { Measure, TurnFigures, TurnLedger, TurnSample } from '../types'
-import { MAX_SAMPLES, addSample, contextPerTurn, costPerTurn, editsOfTurn, figuresOf, sampleOf, settleFigures } from '../hooks/history'
-
-const ledger = (over: Partial<TurnLedger> = {}): TurnLedger => ({ files: [], cleanEdits: 0, hasGreenTests: false, ...over })
+import type { Measure, TurnFigures, TurnSample } from '../types'
+import { MAX_SAMPLES, addSample, contextPerTurn, costPerTurn, figuresOf, sampleOf, settleFigures } from '../hooks/history'
 
 describe('turn history', () => {
   test('appends without touching the old list, and caps at the newest', async () => {
     const empty: readonly TurnSample[] = []
     let history = empty
-    for (let i = 0; i < MAX_SAMPLES + 5; i += 1) history = addSample(history, sampleOf(`t${i}`, 'answer', i, 0, {}))
+    for (let i = 0; i < MAX_SAMPLES + 5; i += 1) history = addSample(history, sampleOf(`t${i}`, i, {}))
     expect(empty).toEqual([])
     expect(history).toHaveLength(MAX_SAMPLES)
     expect(history[0]?.durationMs).toBe(5)
@@ -17,32 +15,14 @@ describe('turn history', () => {
   })
 
   test('a sample rounds its duration and never goes below zero', async () => {
-    expect(sampleOf('a', 'error', 12.6, 3, {})).toEqual({ turnId: 'a', outcome: 'error', durationMs: 13, edits: 3 })
-    expect(sampleOf('a', 'aborted', -50, 0, {}).durationMs).toBe(0)
-    expect(sampleOf('a', 'answer', 1, 0, { contextPercent: 40, costUsd: 0 })).toEqual({ turnId: 'a', outcome: 'answer', durationMs: 1, edits: 0, contextPercent: 40, costUsd: 0 })
-  })
-})
-
-describe('editsOfTurn', () => {
-  test('the current turn, or a ledger with no turn yet', async () => {
-    expect(editsOfTurn(ledger({ turnId: 'b', cleanEdits: 4 }), 'b')).toBe(4)
-    expect(editsOfTurn(ledger({ cleanEdits: 2 }), 'b')).toBe(2)
-  })
-
-  test('the previous turn, after the next one has started', async () => {
-    const next = ledger({ turnId: 'b', cleanEdits: 1, previous: ledger({ turnId: 'a', cleanEdits: 7 }) })
-    expect(editsOfTurn(next, 'a')).toBe(7)
-    expect(editsOfTurn(next, 'b')).toBe(1)
-  })
-
-  test('a settled or unknown turn has none', async () => {
-    expect(editsOfTurn(ledger({ settledTurnId: 'a', cleanEdits: 3 }), 'a')).toBe(0)
-    expect(editsOfTurn(ledger({ turnId: 'b', cleanEdits: 3 }), 'z')).toBe(0)
+    expect(sampleOf('a', 12.6, {})).toEqual({ turnId: 'a', durationMs: 13 })
+    expect(sampleOf('a', -50, {}).durationMs).toBe(0)
+    expect(sampleOf('a', 1, { contextPercent: 40, costUsd: 0 })).toEqual({ turnId: 'a', durationMs: 1, contextPercent: 40, costUsd: 0 })
   })
 })
 
 const measure = (over: Partial<Measure> = {}): Measure => ({ tokens: 1, window: 100, percent: 1, limits: [], costUsd: undefined, ...over })
-const turns = (...figures: readonly TurnFigures[]): readonly TurnSample[] => figures.map((figure, i) => sampleOf(`t${i}`, 'answer', 1, 0, figure))
+const turns = (...figures: readonly TurnFigures[]): readonly TurnSample[] => figures.map((figure, i) => sampleOf(`t${i}`, 1, figure))
 const context = (...values: readonly (number | undefined)[]): readonly TurnSample[] =>
   turns(...values.map(value => (value === undefined ? {} : { contextPercent: value })))
 
