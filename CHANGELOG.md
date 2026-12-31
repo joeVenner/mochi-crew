@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-31
+
 ### Added
 
 - A tools tab, on `7`: every MCP server, skill and plugin in this session, with what is failing, what is
