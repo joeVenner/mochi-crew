@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-31
+
+### Added
+
+- A tools tab, on `7`: every MCP server, skill and plugin in this session, with what is failing, what is
+  on and what each skill costs in tokens. `t` turns the picked one on or off, `n` goes to the next list
+  and `/` searches it. Mochi checks that a switch took hold before saying so, never edits the settings
+  you share with a team, and asks twice before turning itself off.
+
 ## [1.15.1] - 2026-12-30
 
 ### Changed

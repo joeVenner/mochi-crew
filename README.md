@@ -102,13 +102,13 @@ is running right now (`run npm test`, `look notes.md`, `edit app.ts`), or `think
 
 ## The HUD
 
-A quiet instrument panel under the room, split into six tabs so it stays short. Press the number,
+A quiet instrument panel under the room, split into seven tabs so it stays short. Press the number,
 or click the tab; Mochi remembers the last one. The top line always says what is happening, or
 whose turn it is.
 
 ```
 ▍ Your turn · took 42s  “Tests pass.”
-1: now  2: files  3: mochi  4: net  5: scratch  6: news
+1: now  2: files  3: mochi  4: net  5: scratch  6: news  7: tools
 ──────────────────────────────────────
 ```
 
@@ -225,6 +225,30 @@ from the changelog Claude Code keeps on disk, so opening the tab sends nothing.
   first time, it shows the last three releases; `a` goes further back.
 
 Models can get a new feature wrong, so the changelog's own words always stand above the explanation.
+
+**`7` tools**: every MCP server, skill and plugin this session has, and a key to turn each on or off.
+
+```
+MCP 2/3 on  Skills 16/16 on  Plugins 8/8 on
+› ! broken one                        failed                this project
+  ● my demo x                         connected · 4 tools   this project
+  ○ Figma                             off                   claude.ai
+It could not connect. /mcp shows why.
+```
+
+Trouble comes first, then what is on, then what is off. Skills are sorted by the tokens their
+descriptions take in Claude's memory, so the ones worth turning off are at the top. `n` goes to the
+next list, `/` searches it, and `t` turns the picked one on or off. A click only picks.
+
+| | Applies to | When |
+|---|---|---|
+| MCP server | this project | once Claude is done with the current message |
+| Skill | this project | right away |
+| Plugin | everywhere, or just you in this project when the project's settings name it | once Claude is done; Mochi reloads the plugins for you |
+
+Mochi reads the result back before saying it is done, and tells you when another settings file
+overrules the switch. Skills that come with a plugin or a server go on and off with it. Turning Mochi
+itself off asks you to press `t` twice; `claude plugin enable mochi-crew@mochi-crew` brings it back.
 
 In a short pane the scene shrinks, then steps aside, and each tab drops its least important rows
 first, so the controls never scroll away. Press `v` to choose: sized to the pane, always small, or
@@ -540,7 +564,7 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 
 | Key | Where | Action |
 |---|---|---|
-| `1` to `6` | everywhere | the now, files, mochi, net, scratch and news tabs |
+| `1` to `7` | everywhere | the now, files, mochi, net, scratch, news and tools tabs |
 | `q` | everywhere | open the Mochi Tutor tab (it never starts a round by itself) |
 | `v` | everywhere (terminal) | scene sized to the pane, always small, or hidden |
 | `t` | files | file tree on or off |
@@ -560,6 +584,10 @@ Focus the pane (`ctrl+x tab`, or click it) and press:
 | `f` `a` | news | highlights, fixes or all; earlier releases |
 | `r` | news | mark everything up to this version as read |
 | `g` | news | get the changelog from GitHub, when the copy on disk is missing or old |
+| `t` | tools | turn the picked server, skill or plugin on or off |
+| `n` | tools | next list: MCP servers, skills, plugins |
+| `j` `k` | tools | move down or up the list |
+| `/` | tools (terminal) | search the open list, or clear the search |
 | `p` | mochi | pet (hearts float up) |
 | `f` | mochi | feed (a fish, caught mid-air) |
 | `d` | mochi | dance |
@@ -602,7 +630,7 @@ Commands:
 /mascot missions               this session's goals and progress
 /mascot achievements           badges earned and how to earn the rest
 /mascot meter                  the session meter in full, with notes for your provider
-/mascot tab <name>             open a tab: now, files, mochi, net, scratch or news
+/mascot tab <name>             open a tab: now, files, mochi, net, scratch, news or tools
 /mascot scene [auto|small|off] size the scene to the pane, keep it small, or hide it
 /mascot files [on|off]         show or hide the file tree (on by default)
 /mascot tutor                  open the Mochi Tutor tab
@@ -709,6 +737,11 @@ Commands:
   Code's own children, once per session for all to find Claude Code itself, and `nettop` is asked only
   about the command's processes. Commands are not changed, and what is seen stays in memory with the
   other calls. Press `w` to turn it off.
+- **The tools tab changes Claude Code's settings only when you press `t`.** A server goes through Claude
+  Code's own `/mcp` command, which shows in the chat, and a plugin through `claude plugin`. A skill is
+  one entry under `skillOverrides` in the project's `.claude/settings.local.json`, your own file and not
+  the team's; the rest of it is kept, and a file that has comments, is a link or changed meanwhile is
+  left alone. Opening the tab only reads, on this machine.
 - **The news tab goes out only when you ask.** `o`, a click on a change, and `e` search the docs at
   `code.claude.com` with the change's own words, `g` gets the changelog from GitHub, and `e` and `s` ask
   your tutor model through your own Claude account. Only public changelog and docs text is sent, never
@@ -793,6 +826,7 @@ state and the pane.
 | `diffView.ts` | the Files tab's diff: paging and heading |
 | `net.ts` · `netShell.ts` · `netParse.ts` · `netTools.ts` · `netWatch.ts` · `netSockets.ts` · `netResponse.ts` · `netLog.ts` · `netView.ts` · `netMask.ts` · `textWidth.ts` | the Net tab: recording calls, reading a shell line, the requests in it, the tools it knows, watching a command's connections, reading `ps` and `nettop`, matching its output, the capped list, the rows, hiding a call's secrets, wrapping by terminal cells |
 | `news.ts` · `newsParse.ts` · `newsView.ts` | the news tab: its keys and lookups, reading and sorting the changelog, and the lines drawn from it |
+| `tools.ts` · `toolsList.ts` · `toolsView.ts` | the tools tab: its reads and switches, what is listed and may be switched, and the lines drawn from it |
 | `scratch.ts` · `scratchTree.ts` | the Scratch tab: reading temp folders and previews, and the list drawn from them |
 | `fileTree.ts` · `editor.ts` | file tree: git parsing, the focused tree and its window; the editor launcher |
 | `meter.ts` · `meterRows.ts` · `meterAlerts.ts` · `meterReport.ts` | session meter: provider detection and figures, HUD rows, alerts, `/mascot meter` |

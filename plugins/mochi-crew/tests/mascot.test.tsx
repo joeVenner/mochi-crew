@@ -374,7 +374,7 @@ describe('compact hud', () => {
     on('agent.list', () => ({ value: [{ id: 'c1', type: 'Explore', description: 'scan', status: 'running' as AgentStatus }] }))
     on('turn.complete', ($, e) => ({ text: e.answer }))
     const ui = await $.ui.mount({
-      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 19 } },
+      plugin: 'mochi-crew', surface: 'terminal', ...PANE, props: { ...PANE_PROPS, scroll: { offset: 0, bodyRows: 20 } },
     })
     await $.agent.spawn({
       tool_use_id: 'toolu_test_c1',
@@ -785,7 +785,7 @@ describe('pane buttons', () => {
     await ui.unmount()
   })
 
-  test('tabs answer to 1-6; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
+  test('tabs answer to 1-7; each shows its own controls, and the tutor stays on q everywhere', async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)
     const expected = {
@@ -795,6 +795,8 @@ describe('pane buttons', () => {
       scratch: ['scratch-down:j', 'scratch-up:k', 'scratch-preview:p'],
       // No changelog on this machine.
       news: ['news-get:g'],
+      // Nothing is listed here, and only the terminal searches.
+      tools: ['tools-section:n'],
     } as const
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({ plugin: 'mochi-crew', surface, ...PANE, props: PANE_PROPS })
@@ -805,8 +807,9 @@ describe('pane buttons', () => {
         if (tab === 'news') await statusShows(ui, 'Press g to get it')
         const drawn = (await ui.findAll({ type: 'Button' })).map(button => `${button.key ?? ''}:${String(button.props.hotkey)}`)
         expect(drawn).toEqual([
-          'tab-now:1', 'tab-files:2', 'tab-mochi:3', 'tab-net:4', 'tab-scratch:5', 'tab-news:6', 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
+          'tab-now:1', 'tab-files:2', 'tab-mochi:3', 'tab-net:4', 'tab-scratch:5', 'tab-news:6', 'tab-tools:7', ...(tab === 'tools' ? ['tools-mcp:undefined', 'tools-skills:undefined', 'tools-plugins:undefined'] : []), 'tutor:q', ...(surface === 'terminal' ? ['scene:v'] : []), ...own,
           ...(tab === 'scratch' && surface === 'terminal' ? ['scratch-open:o'] : []),
+          ...(tab === 'tools' && surface === 'terminal' ? ['tools-search:/'] : []),
         ])
       }
       await ui.unmount()
