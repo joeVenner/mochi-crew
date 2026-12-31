@@ -1,7 +1,7 @@
 import type { HudTab, SceneSetting } from '../types'
 
 /** The HUD's tabs in order; each one's number key is its place in the list. */
-export const HUD_TABS: readonly HudTab[] = ['now', 'files', 'mochi', 'net', 'scratch', 'news']
+export const HUD_TABS: readonly HudTab[] = ['now', 'files', 'mochi', 'net', 'scratch', 'news', 'tools']
 export const DEFAULT_TAB: HudTab = 'now'
 
 export const isHudTab = (value: unknown): value is HudTab => (HUD_TABS as readonly unknown[]).includes(value)

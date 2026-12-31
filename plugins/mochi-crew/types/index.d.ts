@@ -88,8 +88,8 @@ export type TurnLedger = {
   settledTurnId?: string
 }
 
-/** The HUD's tabs: how the session is going, the file tree, Mochi's own figures and care, the calls Claude makes, temp files and Claude Code's news. */
-export type HudTab = 'now' | 'files' | 'mochi' | 'net' | 'scratch' | 'news'
+/** The HUD's tabs: how the session is going, the file tree, Mochi's own figures and care, the calls Claude makes, temp files, Claude Code's news, and what can be switched on or off. */
+export type HudTab = 'now' | 'files' | 'mochi' | 'net' | 'scratch' | 'news' | 'tools'
 
 /** The files the message in hand, or the last one, changed: paths in the project. */
 export type TurnFiles = { readonly turnId: string | null; readonly files: readonly string[] }
@@ -104,6 +104,17 @@ export type NewsView = {
   readonly earlier: number
   /** The first line on screen of what is open. */
   readonly line: number
+}
+
+/** What the Tools tab shows. */
+export type ToolsView = {
+  readonly section: 'mcp' | 'skills' | 'plugins'
+  /** The item picked with the keys; null picks the first. */
+  readonly selected: string | null
+  readonly query: string
+  readonly isSearching: boolean
+  /** The item whose switch asks to be pressed once more. */
+  readonly confirming: string | null
 }
 
 /** What the Scratch tab shows: paths only, never what a file holds. */
@@ -503,6 +514,9 @@ declare module 'claude-code' {
       newsView: NewsView
       /** Counts what was read, looked up or answered, so an open tab redraws. */
       newsRevision: number
+      toolsView: ToolsView
+      /** Counts what was read or switched, so an open tab redraws. */
+      toolsRevision: number
       /** Now tab: this session's finished turns, oldest first. */
       history: readonly TurnSample[]
       /** The journal when this conversation began, so the Now tab's totals start over on a /clear. */

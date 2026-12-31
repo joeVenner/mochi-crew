@@ -28,6 +28,8 @@ import { beginModel, clearNet, endModel, loadNet, moveNet, noteFirstToken, openN
 import type { NetRow } from './netView'
 import { explainNews, fetchNews, markNewsRead, moveNews, openNews, readNewsKeys, readNewsRows, showEarlier, stepNewsFilter, summarizeNews, tryNews } from './news'
 import type { NewsRow } from './newsView'
+import { moveTools, openToolSection, openTools, pickTool, readToolKeys, readToolLists, readToolsDrawing, searchTools, switchTool, toggleToolSearch } from './tools'
+import type { ToolRow } from './toolsView'
 import { clearScratch, moveScratch, openScratch, readScratchKeys, readScratchRows, toggleScratch, watchTemp } from './scratch'
 import type { ScratchRow } from './scratchTree'
 import { tempPathOf, tempPathsIn } from './scratchTree'
@@ -540,6 +542,7 @@ const SCENE_REPLIES: Readonly<Record<SceneSetting, string>> = {
 const selectTab = async ($: EngineInterface, tab: HudTab): Promise<void> => {
   await update($, hudTab, (): HudTab => tab)
   if (tab === 'files') queueTreeRefresh($)
+  if (tab === 'tools') openTools($)
   $.ui.invalidate('ui.render')
   await persist($, STORE.hudTab, tab)
 }
@@ -2978,12 +2981,15 @@ export const register: Register = (on, options) => {
       await $.command.register({
         name,
         description: 'Open the Mochi crew pane, read the session journal or meter, show the file tree, quiz you on the project, set the session badge, change outfit, toggle sound',
-        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net|scratch|news> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
+        argumentHint: '[journal | missions | achievements | meter | files [on|off] | tab <now|stats|files|mochi|net|scratch|news|tools> | scene [auto|small|off] | tutor [start|digest|review|cards|stop|reset] | badge [on|off|color <name>|title <text>|auto] | place [<name>] | outfits | outfit <name> | sound on|off]',
       })
     }
     // The tree is read only for an open pane, so its first read waits for this one to open.
     void $.ui.open({ id: PANE, title: TITLE })
-      .then(() => queueTreeRefresh($))
+      .then(async () => {
+        queueTreeRefresh($)
+        if ((await read($, hudTab)) === 'tools') openTools($)
+      })
       .catch((error: unknown) => $.ui.log(`mochi-crew: could not open the pane: ${String(error)}`, { to: 'debug' }))
     // The host reads go off the start-up path, so Mochi and /mascot never wait on them.
     void startMeter($).catch((error: unknown) => $.ui.log(`mochi-crew: meter could not start: ${String(error)}`, { to: 'debug' }))
@@ -2991,6 +2997,18 @@ export const register: Register = (on, options) => {
     if (e.isInteractive) startBadge($, await $.session.id())
 
     return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A server or plugin that changed, here or in Claude Code's own menus, brings or takes tools and skills.
+  on('state.set', { plugin: 'engine', key: 'servers' }, async ($, e, next) => {
+    const landed = await next(e)
+    if ((await read($, hudTab)) === 'tools') readToolLists($)
+    return landed
+  }).catch(($, e, next) => next(e))
+  on('state.set', { plugin: 'engine', key: 'plugins' }, async ($, e, next) => {
+    const landed = await next(e)
+    if ((await read($, hudTab)) === 'tools') readToolLists($)
+    return landed
   }).catch(($, e, next) => next(e))
 
   // The session badge's emoji title. A title is never worth holding a prompt back: on failure the prompt goes on untitled.
@@ -3181,6 +3199,16 @@ export const register: Register = (on, options) => {
         { key: 'news-read', hotkey: 'r', label: 'mark read', onPress: press(() => markNewsRead($)) },
       ] : []),
     ]
+    const toolKeys = tab === 'tools' ? await readToolKeys($) : null
+    const toolControls: readonly PaneControl[] = toolKeys === null ? [] : [
+      ...(toolKeys.action === null ? [] : [{ key: 'tools-switch', hotkey: 't', label: toolKeys.action, onPress: press(() => switchTool($)) }]),
+      { key: 'tools-section', hotkey: 'n', label: 'next list', onPress: press(() => openToolSection($)) },
+      ...(toolKeys.hasItems ? [
+        { key: 'tools-down', hotkey: 'j', label: 'down', onPress: press(() => moveTools($, 1)) },
+        { key: 'tools-up', hotkey: 'k', label: 'up', onPress: press(() => moveTools($, -1)) },
+      ] : []),
+      ...(isTerminal ? [{ key: 'tools-search', hotkey: '/', label: toolKeys.search, onPress: press(() => toggleToolSearch($)) }] : []),
+    ]
     const controls: readonly PaneControl[] = [
       { key: 'tutor', hotkey: 'q', label: 'tutor', onPress: press(() => openTutor($)) },
       ...(isTerminal ? [{ key: 'scene', hotkey: 'v', label: 'scene', onPress: press(() => runMascotCommand($, 'scene')) }] : []),
@@ -3188,6 +3216,7 @@ export const register: Register = (on, options) => {
       ...netControls,
       ...scratchControls,
       ...newsControls,
+      ...toolControls,
       ...(tab === 'mochi' ? [
         { key: 'pet', hotkey: 'p', label: 'pet', onPress: press(() => react($, 'pet')) },
         { key: 'feed', hotkey: 'f', label: 'feed', onPress: press(() => react($, 'feed')) },
@@ -3334,6 +3363,30 @@ export const register: Register = (on, options) => {
       ? hudRow({ key, cells, rank: 0 })
       : <Button key={key} plain onPress={press(() => openNews($, entryId))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
 
+    /** An item's row picks it; only the key switches it, so a stray click changes nothing. */
+    const toolRow = ({ key, cells, itemId }: ToolRow) => itemId === undefined
+      ? hudRow({ key, cells, rank: 0 })
+      : <Button key={key} plain onPress={press(() => pickTool($, itemId))}>{hudRow({ key: `${key}-text`, cells, rank: 0 })}</Button>
+
+    const drawTools = async (isSearching: boolean) => {
+      const elements = $.ui.resolve(e)
+      const field = isSearching && 'Input' in elements
+        ? <elements.Input key="tools-query" label="search" placeholder="name or word, then enter" autoFocus onSubmit={text => void pressButton($, () => searchTools($, text))} />
+        : null
+      const { sections, rows } = await readToolsDrawing($, inner, field === null ? budget : budget - 1)
+      return [
+        ...(sections.length === 0 ? [] : [<Box key="tools-sections" flexDirection="row" columnGap={2}>
+          {sections.map(({ kind, text, isPicked }) => (
+            <Button key={`tools-${kind}`} plain onPress={press(() => openToolSection($, kind))}>
+              <Text bold={isPicked} color={isPicked ? ACCENT : undefined} dimColor={!isPicked}>{text}</Text>
+            </Button>
+          ))}
+        </Box>]),
+        ...(field === null ? [] : [field]),
+        ...rows.map(toolRow),
+      ]
+    }
+
     // Each tab reads only the state it draws, so a change to another tab's figures redraws nothing.
     const readMochiView = async () => {
       const wellbeing = careAt(await read($, care), now)
@@ -3380,6 +3433,8 @@ export const register: Register = (on, options) => {
           return (await readScratchRows($, inner, budget, now)).map(scratchRow)
         case 'news':
           return (await readNewsRows($, inner, budget, tutorConfig.model, now)).map(newsRow)
+        case 'tools':
+          return drawTools(toolKeys?.isSearching === true)
       }
     }
     // Set again by the tree when it draws a live row; any other tab stops the pulse.
